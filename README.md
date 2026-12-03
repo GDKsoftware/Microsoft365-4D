@@ -1,6 +1,6 @@
-<img src="logo.png" align="right" width="128" alt="Microsoft365-4D logo"/>
-
 # Microsoft365-4D
+
+<img src="logo.png" align="right" width="128" alt="Microsoft365-4D logo"/>
 
 ![Delphi Version](https://img.shields.io/badge/Delphi-11%2C%2012%2C%2013-red)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-blue)
