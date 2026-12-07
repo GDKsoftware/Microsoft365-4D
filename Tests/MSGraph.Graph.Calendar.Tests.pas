@@ -79,6 +79,14 @@ type
     [Test]
     procedure ChangeEvent_OnlineMeeting_PatchesTeamsProvider;
     [Test]
+    procedure AcceptEvent_NotSent_OmitsComment;
+    [Test]
+    procedure AcceptEvent_SentWithComment_PostsComment;
+    [Test]
+    procedure AcceptEvent_SentWithoutComment_OmitsComment;
+    [Test]
+    procedure DeclineEvent_PostsToDeclineAction;
+    [Test]
     procedure ChangeEvent_NoChanges_RaisesWithoutRequest;
   end;
 
@@ -121,6 +129,14 @@ const
   AsOnlineMeeting = True;
   SingleField = 1;
   SingleAttendee = 1;
+  ResponseComment = 'See you there';
+  CommentKey = 'comment';
+  SendResponseKey = 'sendResponse';
+  AcceptPath = '/AAMkEvent/accept';
+  DeclinePath = '/AAMkEvent/decline';
+  Sent = True;
+  NotSent = False;
+  NoComment = '';
 
 procedure TEventSensitivityTests.FromGraphValue_KnownValue_RoundTripsThroughGraphValue(const Value: string);
 begin
@@ -392,6 +408,60 @@ begin
                               DefaultCalendarTimeZone, Sensitivity);
 
   Result := PostedEventJson;
+end;
+
+procedure TCalendarClientTests.AcceptEvent_NotSent_OmitsComment;
+begin
+  FFake.EnqueueResponse(202, NoComment);
+
+  FCalendarClient.AcceptEvent(EventId, ResponseComment, NotSent);
+
+  const Body = PostedEventJson;
+  try
+    Assert.IsNull(Body.GetValue(CommentKey), 'a response that is not sent must not carry a comment');
+    Assert.IsFalse(Body.GetValue<Boolean>(SendResponseKey));
+    Assert.IsTrue(FFake.LastRequest.Url.EndsWith(AcceptPath));
+  finally
+    Body.Free;
+  end;
+end;
+
+procedure TCalendarClientTests.AcceptEvent_SentWithComment_PostsComment;
+begin
+  FFake.EnqueueResponse(202, NoComment);
+
+  FCalendarClient.AcceptEvent(EventId, ResponseComment, Sent);
+
+  const Body = PostedEventJson;
+  try
+    Assert.AreEqual(ResponseComment, TGraphJson.GetString(Body, CommentKey));
+    Assert.IsTrue(Body.GetValue<Boolean>(SendResponseKey));
+  finally
+    Body.Free;
+  end;
+end;
+
+procedure TCalendarClientTests.AcceptEvent_SentWithoutComment_OmitsComment;
+begin
+  FFake.EnqueueResponse(202, NoComment);
+
+  FCalendarClient.AcceptEvent(EventId, NoComment, Sent);
+
+  const Body = PostedEventJson;
+  try
+    Assert.IsNull(Body.GetValue(CommentKey), 'an empty comment must not be posted');
+  finally
+    Body.Free;
+  end;
+end;
+
+procedure TCalendarClientTests.DeclineEvent_PostsToDeclineAction;
+begin
+  FFake.EnqueueResponse(202, NoComment);
+
+  FCalendarClient.DeclineEvent(EventId, NoComment, NotSent);
+
+  Assert.IsTrue(FFake.LastRequest.Url.EndsWith(DeclinePath));
 end;
 
 function TCalendarClientTests.PostedEventJson: TJSONObject;

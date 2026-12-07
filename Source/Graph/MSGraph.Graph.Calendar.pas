@@ -27,6 +27,11 @@ type
       OnlineMeetingKey = 'onlineMeeting';
       OnlineMeetingProviderKey = 'onlineMeetingProvider';
       JoinUrlKey = 'joinUrl';
+      CommentKey = 'comment';
+      SendResponseKey = 'sendResponse';
+      AcceptAction = 'accept';
+      DeclineAction = 'decline';
+      TentativelyAcceptAction = 'tentativelyAccept';
       TeamsProvider = 'teamsForBusiness';
       NoEventChanges = 'The event changes are empty: set at least one field';
 
@@ -41,6 +46,9 @@ type
       const Sensitivity: TEventSensitivity; const IsOnlineMeeting: Boolean): TJSONObject;
     function BuildChangesBody(const Changes: TEventChanges): TJSONObject;
     function PatchEvent(const EventId: string; const EventObj: TJSONObject): TCreateEventResult;
+    function RespondToEvent(const EventId: string; const Action: string; const Comment: string; const SendResponse: Boolean): Boolean;
+    function BuildResponseBody(const Comment: string; const SendResponse: Boolean): TJSONObject;
+    function PostResponse(const EventId: string; const Action: string; const RequestObj: TJSONObject): Boolean;
 
     function EndpointCalendarView: string;
     function EndpointEvents: string;
@@ -678,71 +686,57 @@ end;
 
 function TCalendarClient.AcceptEvent(const EventId: string; const Comment: string; const SendResponse: Boolean): Boolean;
 begin
-  var RequestObj := TJSONObject.Create;
-  try
-    RequestObj.AddPair('comment', Comment);
-    RequestObj.AddPair('sendResponse', TJSONBool.Create(SendResponse));
-
-    var Response := FGraphClient.Post(EndpointEvents + '/' + EventId + '/accept', RequestObj.ToJSON);
-    try
-      Result := not TGraphJson.HasError(Response);
-      if not Result then
-        raise EGraphApiException.Create(TGraphJson.GetErrorMessage(Response));
-    finally
-      Response.Free;
-    end;
-  finally
-    RequestObj.Free;
-  end;
+  Result := RespondToEvent(EventId, AcceptAction, Comment, SendResponse);
 end;
 
 function TCalendarClient.DeclineEvent(const EventId: string; const Comment: string; const SendResponse: Boolean): Boolean;
 begin
-  var RequestObj := TJSONObject.Create;
-  try
-    RequestObj.AddPair('comment', Comment);
-    RequestObj.AddPair('sendResponse', TJSONBool.Create(SendResponse));
+  Result := RespondToEvent(EventId, DeclineAction, Comment, SendResponse);
+end;
 
-    var Response := FGraphClient.Post(EndpointEvents + '/' + EventId + '/decline', RequestObj.ToJSON);
-    try
-      Result := not TGraphJson.HasError(Response);
-      if not Result then
-        raise EGraphApiException.Create(TGraphJson.GetErrorMessage(Response));
-    finally
-      Response.Free;
-    end;
+function TCalendarClient.TentativelyAcceptEvent(const EventId: string; const Comment: string; const SendResponse: Boolean): Boolean;
+begin
+  Result := RespondToEvent(EventId, TentativelyAcceptAction, Comment, SendResponse);
+end;
+
+function TCalendarClient.RespondToEvent(const EventId: string; const Action: string; const Comment: string; const SendResponse: Boolean): Boolean;
+begin
+  const RequestObj = BuildResponseBody(Comment, SendResponse);
+  try
+    Result := PostResponse(EventId, Action, RequestObj);
   finally
     RequestObj.Free;
   end;
 end;
 
-function TCalendarClient.TentativelyAcceptEvent(const EventId: string; const Comment: string; const SendResponse: Boolean): Boolean;
+function TCalendarClient.BuildResponseBody(const Comment: string; const SendResponse: Boolean): TJSONObject;
 begin
-  var RequestObj := TJSONObject.Create;
-  try
-    RequestObj.AddPair('comment', Comment);
-    RequestObj.AddPair('sendResponse', TJSONBool.Create(SendResponse));
+  // The comment only travels in the response mail. With a comment member, even an empty one, Graph answered 400 to
+  // sendResponse false on an invitation whose organizer requested no response; without it the same call succeeded.
+  Result := TJSONObject.Create;
+  Result.AddPair(SendResponseKey, TJSONBool.Create(SendResponse));
 
-    var Response := FGraphClient.Post(EndpointEvents + '/' + EventId + '/tentativelyAccept', RequestObj.ToJSON);
-    try
-      Result := not TGraphJson.HasError(Response);
-      if not Result then
-        raise EGraphApiException.Create(TGraphJson.GetErrorMessage(Response));
-    finally
-      Response.Free;
-    end;
+  const HasComment = (SendResponse and not Comment.Trim.IsEmpty);
+  if HasComment then
+    Result.AddPair(CommentKey, Comment);
+end;
+
+function TCalendarClient.PostResponse(const EventId: string; const Action: string; const RequestObj: TJSONObject): Boolean;
+begin
+  const Response = FGraphClient.Post(EndpointEvents + '/' + EventId + '/' + Action, RequestObj.ToJSON);
+  try
+    Result := not TGraphJson.HasError(Response);
+    if not Result then
+      raise EGraphApiException.Create(TGraphJson.GetErrorMessage(Response));
   finally
-    RequestObj.Free;
+    Response.Free;
   end;
 end;
 
 function TCalendarClient.ProposeNewTime(const EventId: string; const NewTime: TProposedNewTime; const Comment: string; const SendResponse: Boolean): Boolean;
 begin
-  var RequestObj := TJSONObject.Create;
+  const RequestObj = BuildResponseBody(Comment, SendResponse);
   try
-    RequestObj.AddPair('comment', Comment);
-    RequestObj.AddPair('sendResponse', TJSONBool.Create(SendResponse));
-
     var ProposedObj := TJSONObject.Create;
     var StartObj := TJSONObject.Create;
     StartObj.AddPair('dateTime', NewTime.StartDateTime);
@@ -754,14 +748,7 @@ begin
     ProposedObj.AddPair('end', EndObj);
     RequestObj.AddPair('proposedNewTime', ProposedObj);
 
-    var Response := FGraphClient.Post(EndpointEvents + '/' + EventId + '/tentativelyAccept', RequestObj.ToJSON);
-    try
-      Result := not TGraphJson.HasError(Response);
-      if not Result then
-        raise EGraphApiException.Create(TGraphJson.GetErrorMessage(Response));
-    finally
-      Response.Free;
-    end;
+    Result := PostResponse(EventId, TentativelyAcceptAction, RequestObj);
   finally
     RequestObj.Free;
   end;
