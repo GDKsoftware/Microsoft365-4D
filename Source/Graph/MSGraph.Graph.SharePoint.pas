@@ -20,12 +20,17 @@ type
 
     class function ParseSite(const SiteObj: TJSONObject): TSite; static;
     class function ParseDriveItem(const ItemObj: TJSONObject): TDriveItem; static;
+    class function ReadDownloadUrl(const ItemObj: TJSONObject): string; static;
     class function ParseSitePage(const PageObj: TJSONObject): TSitePage; static;
     class function ExtractCanvasHtml(const LayoutObj: TJSONObject): string; static;
     class procedure SortDriveItems(var Items: TArray<TDriveItem>; const OrderBy: string); static;
 
     const
       EndpointSites = '/sites';
+      DownloadUrlKey = '@microsoft.graph.downloadUrl';
+      DriveItemSelect = '$select=id,name,size,webUrl,createdDateTime,lastModifiedDateTime,file,folder,parentReference,' +
+        DownloadUrlKey;
+      DriveItemPageQueryFormat = '$top=%d&' + DriveItemSelect;
   public
     constructor Create(const AccessToken: string; const LogProc: TLogProc = nil); overload;
     constructor Create(const GraphClient: TGraphHttpClient; const OwnsClient: Boolean = False); overload;
@@ -106,7 +111,7 @@ begin
   Result.WebUrl := TGraphJson.GetString(ItemObj, 'webUrl');
   Result.CreatedDateTime := TGraphJson.GetString(ItemObj, 'createdDateTime');
   Result.LastModifiedDateTime := TGraphJson.GetString(ItemObj, 'lastModifiedDateTime');
-  Result.DownloadUrl := TGraphJson.GetString(ItemObj, '@microsoft.graph.downloadUrl');
+  Result.DownloadUrl := ReadDownloadUrl(ItemObj);
 
   var FileObj := TGraphJson.GetObject(ItemObj, 'file');
   if Assigned(FileObj) then
@@ -125,6 +130,16 @@ begin
   var ParentRef := TGraphJson.GetObject(ItemObj, 'parentReference');
   if Assigned(ParentRef) then
     Result.ParentPath := TGraphJson.GetString(ParentRef, 'path');
+end;
+
+class function TSharePointClient.ReadDownloadUrl(const ItemObj: TJSONObject): string;
+begin
+  Result := '';
+
+  const DownloadUrlValue = ItemObj.GetValue(DownloadUrlKey);
+  const HasDownloadUrl = (DownloadUrlValue is TJSONString);
+  if HasDownloadUrl then
+    Result := TJSONString(DownloadUrlValue).Value;
 end;
 
 function TSharePointClient.ListSites(const Query: string; const Top: Integer): TArray<TSite>;
@@ -193,8 +208,7 @@ begin
     Endpoint := SiteEndpoint(SiteId) + '/drive/items/' +
       TNetEncoding.URL.Encode(FolderId) + '/children';
 
-  var QueryParams := Format('$top=%d&$select=id,name,size,webUrl,createdDateTime,lastModifiedDateTime,file,folder,parentReference',
-    [ActualTop]);
+  var QueryParams := Format(DriveItemPageQueryFormat, [ActualTop]);
 
   if not OrderBy.Trim.IsEmpty then
     QueryParams := QueryParams + '&$orderby=' + TNetEncoding.URL.Encode(OrderBy);
@@ -230,8 +244,7 @@ begin
   var Endpoint := SiteEndpoint(SiteId) +
     '/drive/root/search(q=''' + TNetEncoding.URL.Encode(Query) + ''')';
 
-  var QueryParams := Format('$top=%d&$select=id,name,size,webUrl,createdDateTime,lastModifiedDateTime,file,folder,parentReference',
-    [ActualTop]);
+  var QueryParams := Format(DriveItemPageQueryFormat, [ActualTop]);
 
   var Response := FGraphClient.Get(Endpoint, QueryParams);
   try
@@ -300,8 +313,7 @@ function TSharePointClient.GetDriveItemContent(const SiteId: string; const ItemI
 begin
   var Endpoint := SiteEndpoint(SiteId) + '/drive/items/' + TNetEncoding.URL.Encode(ItemId);
 
-  var Response := FGraphClient.Get(Endpoint,
-    '$select=id,name,size,webUrl,createdDateTime,lastModifiedDateTime,file,folder,parentReference');
+  var Response := FGraphClient.Get(Endpoint, DriveItemSelect);
   try
     if TGraphJson.HasError(Response) then
       raise EGraphApiException.Create(TGraphJson.GetErrorMessage(Response));
