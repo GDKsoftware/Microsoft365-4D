@@ -25,9 +25,9 @@ uses
   MSGraph.OAuth2.PKCE.Characters in 'MSGraph.OAuth2.PKCE.Characters.pas',
   MSGraph.OAuth2.PKCE.Tests in 'MSGraph.OAuth2.PKCE.Tests.pas',
   MSGraph.OAuth2.PKCE.Random.Stub in 'MSGraph.OAuth2.PKCE.Random.Stub.pas',
-  MSGraph.OAuth2.PKCE.Random.Tests in 'MSGraph.OAuth2.PKCE.Random.Tests.pas',
+  MSGraph.OAuth2.PKCE.Random.Tests in 'MSGraph.OAuth2.PKCE.Random.Tests.pas'{$IFDEF MSWINDOWS},
   MSGraph.OAuth2.PKCE.Random.Windows.Stub in 'MSGraph.OAuth2.PKCE.Random.Windows.Stub.pas',
-  MSGraph.OAuth2.PKCE.Random.Windows.Tests in 'MSGraph.OAuth2.PKCE.Random.Windows.Tests.pas';
+  MSGraph.OAuth2.PKCE.Random.Windows.Tests in 'MSGraph.OAuth2.PKCE.Random.Windows.Tests.pas'{$ENDIF};
 
 { keep comment here to protect the following conditional from being removed by the IDE when adding a unit }
 {$IFNDEF TESTINSIGHT}
