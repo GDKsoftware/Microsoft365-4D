@@ -3,6 +3,7 @@ unit MSGraph.Graph.Calendar.Tests;
 interface
 
 uses
+  System.SysUtils,
   System.JSON,
   DUnitX.TestFramework,
   MSGraph.Graph.Http,
@@ -40,10 +41,12 @@ type
     FCalendarClient: ICalendarClient;
     FEventStart: TDateTime;
     FEventEnd: TDateTime;
+    FSavedFormatSettings: TFormatSettings;
 
     function CreateEventJson(const Sensitivity: TEventSensitivity): TJSONObject;
     function PostedEventJson: TJSONObject;
     procedure AssertSensitivityOmitted(const Body: TJSONObject);
+    procedure UseDottedTimeLocale;
   public
     [Setup]
     procedure Setup;
@@ -88,12 +91,15 @@ type
     procedure DeclineEvent_PostsToDeclineAction;
     [Test]
     procedure ChangeEvent_NoChanges_RaisesWithoutRequest;
+    [Test]
+    procedure CreateEvent_DottedTimeLocale_PostsColonSeparatedTime;
+    [Test]
+    procedure ListEvents_DottedTimeLocale_QueriesColonSeparatedTime;
   end;
 
 implementation
 
 uses
-  System.SysUtils,
   System.DateUtils,
   MSGraph.Graph.JsonHelper,
   MSGraph.Graph.Calendar;
@@ -137,6 +143,9 @@ const
   Sent = True;
   NotSent = False;
   NoComment = '';
+  FinnishLocale = 'fi-FI';
+  DottedTimeSeparator = '.';
+  EventPeriodQuery = 'startDateTime=2026-09-20T09%3A00%3A00&endDateTime=2026-09-20T09%3A30%3A00';
 
 procedure TEventSensitivityTests.FromGraphValue_KnownValue_RoundTripsThroughGraphValue(const Value: string);
 begin
@@ -163,15 +172,18 @@ end;
 
 procedure TCalendarClientTests.Setup;
 begin
-  FFake           := TFakeGraphHttpTransport.Create;
-  FGraphClient    := TGraphHttpClient.Create(DummyAccessToken, FFake);
-  FCalendarClient := TCalendarClient.Create(FGraphClient, True);
-  FEventStart     := EncodeDateTime(2026, 9, 20, 9, 0, 0, 0);
-  FEventEnd       := IncMinute(FEventStart, 30);
+  FFake                := TFakeGraphHttpTransport.Create;
+  FGraphClient         := TGraphHttpClient.Create(DummyAccessToken, FFake);
+  FCalendarClient      := TCalendarClient.Create(FGraphClient, True);
+  FEventStart          := EncodeDateTime(2026, 9, 20, 9, 0, 0, 0);
+  FEventEnd            := IncMinute(FEventStart, 30);
+  FSavedFormatSettings := FormatSettings;
 end;
 
 procedure TCalendarClientTests.TearDown;
 begin
+  FormatSettings := FSavedFormatSettings;
+
   FCalendarClient := nil;
   FGraphClient := nil;
   FFake := nil;
@@ -400,6 +412,40 @@ begin
   Assert.AreEqual(NoRequests, FFake.RequestCount, 'an empty change must not reach Graph');
 end;
 
+procedure TCalendarClientTests.CreateEvent_DottedTimeLocale_PostsColonSeparatedTime;
+begin
+  UseDottedTimeLocale;
+  FFake.EnqueueResponse(201, EventCreatedResponse);
+
+  FCalendarClient.CreateEvent(EventSubject, FEventStart, FEventEnd, '', '', [], False);
+
+  const Body = PostedEventJson;
+  try
+    const StartDateTimeZone = TGraphJson.GetObject(Body, StartKey);
+    const EndDateTimeZone = TGraphJson.GetObject(Body, EndKey);
+    const PostedStart = TGraphJson.GetString(StartDateTimeZone, DateTimeKey);
+    const PostedEnd = TGraphJson.GetString(EndDateTimeZone, DateTimeKey);
+
+    Assert.AreEqual(EventStartIso, PostedStart);
+    Assert.AreEqual(EventEndIso, PostedEnd);
+  finally
+    Body.Free;
+  end;
+end;
+
+procedure TCalendarClientTests.ListEvents_DottedTimeLocale_QueriesColonSeparatedTime;
+begin
+  UseDottedTimeLocale;
+  FFake.EnqueueResponse(200, EmptyListResponse);
+
+  FCalendarClient.ListEvents(FEventStart, FEventEnd);
+
+  const Requested = FFake.RequestAt(FirstRequest);
+  const RequestedUrl = Requested.Url;
+  const QueriesPeriod = RequestedUrl.Contains(EventPeriodQuery);
+  Assert.IsTrue(QueriesPeriod, Format('the calendar view must query the period in ISO 8601: %s', [RequestedUrl]));
+end;
+
 function TCalendarClientTests.CreateEventJson(const Sensitivity: TEventSensitivity): TJSONObject;
 begin
   FFake.EnqueueResponse(201, EventCreatedResponse);
@@ -489,6 +535,12 @@ begin
   const HasSensitivity = Assigned(Body.Values[SensitivityKey]);
 
   Assert.IsFalse(HasSensitivity, 'a normal event must not carry a sensitivity');
+end;
+
+procedure TCalendarClientTests.UseDottedTimeLocale;
+begin
+  FormatSettings := TFormatSettings.Create(FinnishLocale);
+  FormatSettings.TimeSeparator := DottedTimeSeparator;
 end;
 
 end.

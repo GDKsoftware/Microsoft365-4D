@@ -151,7 +151,7 @@ end;
 
 function TCalendarClient.DateTimeToISO8601(const Value: TDateTime): string;
 begin
-  Result := FormatDateTime('yyyy-mm-dd"T"HH:nn:ss', Value);
+  Result := FormatDateTime('yyyy-mm-dd"T"HH:nn:ss', Value, TFormatSettings.Invariant);
 end;
 
 function TCalendarClient.DateTimeTimeZone(const Value: TDateTime; const TimeZone: string): TJSONObject;
