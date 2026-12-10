@@ -29,6 +29,7 @@ type
     procedure EnqueueReplyResponses;
     function PostedForwardMessageJson(const Body: TJSONObject): TJSONObject;
     function ExtendedPropertyValue(const RequestIndex: Integer; const PropertyId: string): string;
+    procedure EnqueuePageOfOneMessage(const HasNextLink: Boolean);
   public
     [Setup]
     procedure Setup;
@@ -125,9 +126,19 @@ type
     procedure GetAttachmentContent_NoDownloadableContent_Raises(const ODataType: string);
 
     [Test]
-    [TestCase('WithNextLink', 'True')]
-    [TestCase('WithoutNextLink', 'False')]
-    procedure SearchMessages_FewerThanTop_HasMoreFollowsNextLink(const HasNextLink: Boolean);
+    [TestCase('FewerThanTopWithNextLink', '20,True')]
+    [TestCase('FewerThanTopWithoutNextLink', '20,False')]
+    [TestCase('TopReachedWithNextLink', '1,True')]
+    [TestCase('TopReachedWithoutNextLink', '1,False')]
+    procedure SearchMessages_PageOfOneMessage_HasMoreFollowsNextLink(const Top: Integer;
+      const HasNextLink: Boolean);
+    [Test]
+    [TestCase('FewerThanTopWithNextLink', '20,True')]
+    [TestCase('FewerThanTopWithoutNextLink', '20,False')]
+    [TestCase('TopReachedWithNextLink', '1,True')]
+    [TestCase('TopReachedWithoutNextLink', '1,False')]
+    procedure ListFolderMessages_PageOfOneMessage_HasMoreFollowsNextLink(const Top: Integer;
+      const HasNextLink: Boolean);
   end;
 
 implementation
@@ -217,7 +228,7 @@ const
   RawValueRequestIndex = 1;
   RawValueUrlSuffix = '/me/messages/' + AttachmentMessageId + '/attachments/' + AttachmentId + '/$value';
   UnexpectedUrlFormat = 'unexpected url: %s';
-  SearchTop = 20;
+  HasMoreFollowsNextLink = 'only @odata.nextLink decides whether there is more';
   SingleMessageArray = '"value":[{"id":"AAMk1"}]';
   SinglePageResponse = '{' + SingleMessageArray + '}';
   FirstOfMorePagesResponse = '{' + SingleMessageArray + ',' +
@@ -843,17 +854,32 @@ begin
     'an attachment without downloadable content must not return empty content');
 end;
 
-procedure TMailClientTests.SearchMessages_FewerThanTop_HasMoreFollowsNextLink(const HasNextLink: Boolean);
+procedure TMailClientTests.SearchMessages_PageOfOneMessage_HasMoreFollowsNextLink(const Top: Integer;
+  const HasNextLink: Boolean);
+begin
+  EnqueuePageOfOneMessage(HasNextLink);
+
+  const SearchResult = FMailClient.SearchMessages('', '', Top, 0);
+
+  Assert.AreEqual(HasNextLink, SearchResult.HasMore, HasMoreFollowsNextLink);
+end;
+
+procedure TMailClientTests.ListFolderMessages_PageOfOneMessage_HasMoreFollowsNextLink(const Top: Integer;
+  const HasNextLink: Boolean);
+begin
+  EnqueuePageOfOneMessage(HasNextLink);
+
+  const ListResult = FMailClient.ListFolderMessages('', Top, 0);
+
+  Assert.AreEqual(HasNextLink, ListResult.HasMore, HasMoreFollowsNextLink);
+end;
+
+procedure TMailClientTests.EnqueuePageOfOneMessage(const HasNextLink: Boolean);
 begin
   if HasNextLink then
     FFake.EnqueueResponse(200, FirstOfMorePagesResponse)
   else
     FFake.EnqueueResponse(200, SinglePageResponse);
-
-  const SearchResult = FMailClient.SearchMessages('', '', SearchTop, 0);
-
-  Assert.AreEqual(HasNextLink, SearchResult.HasMore,
-    'with fewer messages than top, only @odata.nextLink decides whether there is more');
 end;
 
 initialization

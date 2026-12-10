@@ -554,7 +554,7 @@ begin
     for var Index := 0 to ValueArray.Count - 1 do
       Result.Messages[Index] := ParseMessage(TGraphJson.ArrayItem(ValueArray, Index));
 
-    Result.HasMore := (Length(Result.Messages) >= ActualTop) or TGraphJson.HasNextPage(Response);
+    Result.HasMore := TGraphJson.HasNextPage(Response);
   finally
     Response.Free;
   end;
@@ -1158,7 +1158,7 @@ begin
     for var Index := 0 to ValueArray.Count - 1 do
       Result.Messages[Index] := ParseMessage(TGraphJson.ArrayItem(ValueArray, Index));
 
-    Result.HasMore := (Length(Result.Messages) >= Top) or TGraphJson.HasNextPage(Response);
+    Result.HasMore := TGraphJson.HasNextPage(Response);
   finally
     Response.Free;
   end;
