@@ -93,6 +93,9 @@
         <DCCReference Include="..\Source\Graph\MSGraph.Graph.SharePoint.Types.pas"/>
         <DCCReference Include="..\Source\Graph\MSGraph.Graph.SharePoint.Interfaces.pas"/>
         <DCCReference Include="..\Source\Graph\MSGraph.Graph.SharePoint.pas"/>
+        <DCCReference Include="Microsoft365Demo.AttachmentFile.pas"/>
+        <DCCReference Include="Microsoft365Demo.CallbackQuery.pas"/>
+        <DCCReference Include="Microsoft365Demo.CallbackPage.pas"/>
         <DCCReference Include="Microsoft365Demo.CallbackServer.pas"/>
         <DCCReference Include="Microsoft365Demo.App.pas"/>
     </ItemGroup>

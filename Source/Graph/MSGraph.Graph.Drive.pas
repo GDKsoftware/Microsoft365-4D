@@ -78,6 +78,7 @@ implementation
 uses
   System.JSON,
   MSGraph.Graph.Http.Transport,
+  MSGraph.Graph.Path,
   MSGraph.Graph.Drive.Path,
   MSGraph.Graph.Drive.Mapper,
   MSGraph.Graph.Drive.Exceptions;
@@ -286,9 +287,7 @@ end;
 
 procedure TGraphDriveClient.GuardGraphLink(const Link: string);
 begin
-  const Prefix = FConfig.BaseUrl + '/';
-  const IsGraphLink = Link.StartsWith(Prefix, True);
-  if not IsGraphLink then
+  if not TGraphPath.IsUnderBaseUrl(Link, FConfig.BaseUrl) then
     raise EGraphDriveValidationError.Create(0, '', Format(SForeignLink, [FConfig.BaseUrl]));
 end;
 

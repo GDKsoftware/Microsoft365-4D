@@ -139,6 +139,33 @@ type
     [TestCase('TopReachedWithoutNextLink', '1,False')]
     procedure ListFolderMessages_PageOfOneMessage_HasMoreFollowsNextLink(const Top: Integer;
       const HasNextLink: Boolean);
+
+    [Test]
+    procedure ListMailFolders_ParentIdWithSlash_KeepsIdInOneSegment;
+    [Test]
+    procedure GetMessage_IdWithSlash_KeepsIdInOneSegment;
+    [Test]
+    [TestCase('Current', '.')]
+    [TestCase('Parent', '..')]
+    procedure ListMailFolders_DotParentId_RaisesWithoutRequest(const ParentFolderId: string);
+    [Test]
+    [TestCase('Current', '.')]
+    [TestCase('Parent', '..')]
+    procedure DeleteDraft_DotMessageId_RaisesWithoutRequest(const MessageId: string);
+    [Test]
+    procedure SearchMessages_SharedMailbox_KeepsAddressInOneSegment;
+
+    [Test]
+    procedure DeltaSyncMessages_GraphDeltaLink_RequestsThatLink;
+    [Test]
+    [TestCase('OtherHost', 'https://files.example/v1.0/me/mailFolders/inbox/messages/delta')]
+    [TestCase('HostWithGraphPrefix', 'https://graph.microsoft.com.files.example/v1.0/delta')]
+    [TestCase('GraphHostAsUserInfo', 'https://graph.microsoft.com@files.example/v1.0/delta')]
+    [TestCase('PlainHttp', 'http://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/delta')]
+    [TestCase('RelativePath', '/me/mailFolders/inbox/messages/delta')]
+    procedure DeltaSyncMessages_LinkOutsideGraph_RaisesWithoutRequest(const DeltaLink: string);
+    [Test]
+    procedure DeltaSyncMessages_NextLinkOutsideGraph_RaisesAfterFirstPage;
   end;
 
 implementation
@@ -149,11 +176,13 @@ uses
   System.NetEncoding,
   MSGraph.OAuth2.Types,
   MSGraph.Graph.JsonHelper,
+  MSGraph.Graph.Path,
   MSGraph.Graph.Mail;
 
 const
   DummyAccessToken = 'unit-test-token';
   SharedMailbox = 'shared@example.com';
+  EncodedSharedMailbox = 'shared%40example.com';
   Recipient = 'to@example.com';
   DraftSubject = 'Subject';
   DraftBody = 'Body';
@@ -228,6 +257,14 @@ const
   RawValueRequestIndex = 1;
   RawValueUrlSuffix = '/me/messages/' + AttachmentMessageId + '/attachments/' + AttachmentId + '/$value';
   UnexpectedUrlFormat = 'unexpected url: %s';
+  GraphBaseUrl = 'https://graph.microsoft.com/v1.0';
+  IdWithSlash = 'AAA/BBB';
+  EmptyListResponse = '{"value":[]}';
+  NoRequests = 0;
+  InboxFolder = 'inbox';
+  GraphDeltaLink = GraphBaseUrl + '/me/mailFolders/inbox/messages/delta?$deltatoken=abc';
+  DeltaPageResponse = '{"value":[],"@odata.deltaLink":"' + GraphDeltaLink + '"}';
+  PageWithForeignNextLinkResponse = '{"value":[],"@odata.nextLink":"https://files.example/v1.0/next"}';
   HasMoreFollowsNextLink = 'only @odata.nextLink decides whether there is more';
   SingleMessageArray = '"value":[{"id":"AAMk1"}]';
   SinglePageResponse = '{' + SingleMessageArray + '}';
@@ -402,7 +439,7 @@ begin
   FMailClient.CreateDraft(DraftSubject, DraftBody, [Recipient], [], [], False);
 
   const Posted = FFake.RequestAt(DraftRequestIndex);
-  Assert.IsTrue(Posted.Url.EndsWith('/users/' + SharedMailbox + '/mailFolders/Drafts/messages'),
+  Assert.IsTrue(Posted.Url.EndsWith('/users/' + EncodedSharedMailbox + '/mailFolders/Drafts/messages'),
     'unexpected url: ' + Posted.Url);
   Assert.AreEqual(SharedMailbox, FFake.HeaderValue(1, 'X-AnchorMailbox'),
     'a shared mailbox must send an anchor header');
@@ -880,6 +917,95 @@ begin
     FFake.EnqueueResponse(200, FirstOfMorePagesResponse)
   else
     FFake.EnqueueResponse(200, SinglePageResponse);
+end;
+
+procedure TMailClientTests.ListMailFolders_ParentIdWithSlash_KeepsIdInOneSegment;
+begin
+  FFake.EnqueueResponse(200, EmptyListResponse);
+
+  FMailClient.ListMailFolders(IdWithSlash);
+
+  Assert.StartsWith(GraphBaseUrl + '/me/mailFolders/AAA%2FBBB/childFolders?', FFake.LastRequest.Url);
+end;
+
+procedure TMailClientTests.GetMessage_IdWithSlash_KeepsIdInOneSegment;
+begin
+  FFake.EnqueueResponse(200, EmptyJsonResponse);
+
+  FMailClient.GetMessage(IdWithSlash);
+
+  Assert.StartsWith(GraphBaseUrl + '/me/messages/AAA%2FBBB?', FFake.LastRequest.Url);
+end;
+
+procedure TMailClientTests.ListMailFolders_DotParentId_RaisesWithoutRequest(const ParentFolderId: string);
+begin
+  Assert.WillRaise(
+    procedure
+    begin
+      FMailClient.ListMailFolders(ParentFolderId);
+    end,
+    EInvalidGraphIdException);
+
+  Assert.AreEqual(NoRequests, FFake.RequestCount);
+end;
+
+procedure TMailClientTests.DeleteDraft_DotMessageId_RaisesWithoutRequest(const MessageId: string);
+begin
+  Assert.WillRaise(
+    procedure
+    begin
+      FMailClient.DeleteDraft(MessageId);
+    end,
+    EInvalidGraphIdException);
+
+  Assert.AreEqual(NoRequests, FFake.RequestCount);
+end;
+
+procedure TMailClientTests.SearchMessages_SharedMailbox_KeepsAddressInOneSegment;
+begin
+  FGraphClient.MailboxAddress := 'shared/other@example.com';
+  FFake.EnqueueResponse(200, EmptyListResponse);
+
+  FMailClient.SearchMessages('', '', 10, 0);
+
+  Assert.StartsWith(GraphBaseUrl + '/users/shared%2Fother%40example.com/mailFolders/Inbox/messages?',
+    FFake.LastRequest.Url);
+end;
+
+procedure TMailClientTests.DeltaSyncMessages_GraphDeltaLink_RequestsThatLink;
+begin
+  FFake.EnqueueResponse(200, DeltaPageResponse);
+
+  const SyncResult = FMailClient.DeltaSyncMessages(InboxFolder, GraphDeltaLink);
+
+  Assert.AreEqual(GraphDeltaLink, FFake.LastRequest.Url);
+  Assert.AreEqual(GraphDeltaLink, SyncResult.DeltaLink);
+end;
+
+procedure TMailClientTests.DeltaSyncMessages_LinkOutsideGraph_RaisesWithoutRequest(const DeltaLink: string);
+begin
+  Assert.WillRaise(
+    procedure
+    begin
+      FMailClient.DeltaSyncMessages(InboxFolder, DeltaLink);
+    end,
+    EGraphApiException);
+
+  Assert.AreEqual(NoRequests, FFake.RequestCount);
+end;
+
+procedure TMailClientTests.DeltaSyncMessages_NextLinkOutsideGraph_RaisesAfterFirstPage;
+begin
+  FFake.EnqueueResponse(200, PageWithForeignNextLinkResponse);
+
+  Assert.WillRaise(
+    procedure
+    begin
+      FMailClient.DeltaSyncMessages(InboxFolder, GraphDeltaLink);
+    end,
+    EGraphApiException);
+
+  Assert.AreEqual(1, FFake.RequestCount);
 end;
 
 initialization

@@ -50,6 +50,18 @@ type
     [Test]
     procedure ForDrive_UsesTheDrivesSegment;
     [Test]
+    procedure ForDrive_DriveIdWithSlash_EncodesItAsOneSegment;
+    [Test]
+    [TestCase('Current', '.')]
+    [TestCase('Parent', '..')]
+    procedure ForDrive_DotDriveId_RaisesValidationError(const DriveId: string);
+    [Test]
+    procedure ForDrive_EmptyDriveId_RaisesValidationError;
+    [Test]
+    [TestCase('Current', '.')]
+    [TestCase('Parent', '..')]
+    procedure ForFolder_DotDriveId_RaisesValidationError(const DriveId: string);
+    [Test]
     procedure ForMyDrive_UrlsStayRootRelative;
     [Test]
     procedure ForFolder_BuildsItemUrls;
@@ -164,6 +176,7 @@ const
   LooseFileName               = 'Los.md';
   EmptyPage                   = '{"value":[]}';
   NoValue                     = '';
+  UnsafeDriveIdMessage        = 'A drive address needs a real drive id, not "." or ".."';
   FirstDeltaToken             = 't1';
   RootItemId                  = 'root-1';
   RootName                    = 'root';
@@ -338,7 +351,7 @@ begin
 
   Drive.GetItem('');
 
-  Assert.AreEqual('https://graph.microsoft.com/v1.0/drives/b!lib-42/root', FFake.LastRequest.Url);
+  Assert.AreEqual('https://graph.microsoft.com/v1.0/drives/b%21lib-42/root', FFake.LastRequest.Url);
 end;
 
 procedure TGraphDriveClientTests.ForMyDrive_UrlsStayRootRelative;
@@ -412,6 +425,46 @@ begin
 
   Assert.AreEqual(DeltaUrl, RequestedDeltaUrl);
   Assert.AreEqual(LatestUrl, RequestedLatestUrl);
+end;
+
+procedure TGraphDriveClientTests.ForDrive_DriveIdWithSlash_EncodesItAsOneSegment;
+begin
+  const Config = TGraphDriveConfig.ForDrive(Token, 'lib/../other');
+
+  Assert.AreEqual('/drives/lib%2F..%2Fother', Config.DrivePath);
+end;
+
+procedure TGraphDriveClientTests.ForDrive_DotDriveId_RaisesValidationError(const DriveId: string);
+begin
+  Assert.WillRaiseWithMessage(
+    procedure
+    begin
+      TGraphDriveConfig.ForDrive(Token, DriveId);
+    end,
+    EGraphDriveValidationError,
+    UnsafeDriveIdMessage);
+end;
+
+procedure TGraphDriveClientTests.ForDrive_EmptyDriveId_RaisesValidationError;
+begin
+  Assert.WillRaiseWithMessage(
+    procedure
+    begin
+      TGraphDriveConfig.ForDrive(Token, NoValue);
+    end,
+    EGraphDriveValidationError,
+    'A drive address needs the id of the drive');
+end;
+
+procedure TGraphDriveClientTests.ForFolder_DotDriveId_RaisesValidationError(const DriveId: string);
+begin
+  Assert.WillRaiseWithMessage(
+    procedure
+    begin
+      TGraphDriveConfig.ForFolder(Token, DriveId, FolderId);
+    end,
+    EGraphDriveValidationError,
+    UnsafeDriveIdMessage);
 end;
 
 procedure TGraphDriveClientTests.ForFolder_EmptyDriveId_RaisesValidationError;

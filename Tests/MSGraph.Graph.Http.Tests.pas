@@ -13,8 +13,12 @@ type
   strict private
     FFake: IFakeGraphHttpTransport;
     FClient: TGraphHttpClient;
+    FLogLines: TArray<string>;
 
     procedure ExecuteAndDiscard;
+    procedure UseLoggingClient;
+    function LoggedAt(const Level: string): string;
+    function ErrorTextOfFailedGet(const StatusCode: Integer; const Body: string): string;
   public
     [Setup]
     procedure Setup;
@@ -50,6 +54,45 @@ type
     procedure DeleteAbsoluteUrl_SendsWithoutAuthorization;
     [Test]
     procedure ResponseHeaderValue_IgnoresCaseAndReturnsEmptyWhenAbsent;
+
+    [Test]
+    procedure GetAbsoluteUrl_GraphUrl_SendsAuthorization;
+    [Test]
+    procedure GetAbsoluteUrl_GraphUrlInOtherCase_IsAccepted;
+    [Test]
+    [TestCase('OtherHost', 'https://files.example/v1.0/me')]
+    [TestCase('HostWithGraphPrefix', 'https://graph.microsoft.com.files.example/v1.0/me')]
+    [TestCase('GraphHostAsUserInfo', 'https://graph.microsoft.com@files.example/v1.0/me')]
+    [TestCase('PlainHttp', 'http://graph.microsoft.com/v1.0/me')]
+    [TestCase('BaseUrlWithoutPath', 'https://graph.microsoft.com/v1.0')]
+    [TestCase('LeadingSpace', ' https://graph.microsoft.com/v1.0/me')]
+    procedure GetAbsoluteUrl_UrlOutsideGraph_RaisesWithoutRequest(const Url: string);
+    [Test]
+    procedure GetAbsoluteUrl_EmptyUrl_RaisesWithoutRequest;
+    [Test]
+    procedure GetAbsoluteUrlWithHeaders_GraphUrl_SendsExtraHeader;
+    [Test]
+    procedure GetAbsoluteUrlWithHeaders_UrlOutsideGraph_RaisesWithoutRequest;
+
+    [Test]
+    [TestCase('Current', '.')]
+    [TestCase('Parent', '..')]
+    procedure GetUserPrefix_DotMailboxAddress_Raises(const MailboxAddress: string);
+    [Test]
+    procedure GetUserPrefix_MailboxAddress_FillsOneSegment;
+
+    [Test]
+    procedure Get_GraphError_LogsStatusCodeAndRequestIdAsError;
+    [Test]
+    procedure Get_GraphError_LogsBodyAsDebugOnly;
+    [Test]
+    procedure Get_GraphError_ReportsGraphMessage;
+    [Test]
+    procedure Get_FailureWithoutGraphError_ReportsStatusWithoutBody;
+    [Test]
+    procedure PostRaw_NonSuccess_LogsSummaryAsError;
+    [Test]
+    procedure PutAbsoluteUrlBytes_NonSuccess_LogsSummaryAsError;
   end;
 
 implementation
@@ -59,7 +102,7 @@ uses
   System.JSON,
   System.Net.URLClient,
   MSGraph.OAuth2.Types,
-
+  MSGraph.Graph.Path,
   MSGraph.Graph.Http.Types,
   MSGraph.Graph.Http.Interfaces;
 
@@ -73,6 +116,25 @@ const
   HeaderContentRange = 'Content-Range';
   HeaderAuthorization = 'Authorization';
   HeaderAnchorMailbox = 'X-AnchorMailbox';
+  HeaderPrefer = 'Prefer';
+  GraphNextLink = 'https://graph.microsoft.com/v1.0/me/messages?$skip=10';
+  GraphNextLinkInOtherCase = 'HTTPS://Graph.Microsoft.com/v1.0/me/messages?$skip=10';
+  ForeignUrl = 'https://files.example/v1.0/me/messages';
+  NoUrl = '';
+  PreferTextBody = 'outlook.body-content-type="text"';
+  PreferTextBodyHeader = 'Prefer: ' + PreferTextBody;
+  NoRequests = 0;
+  LevelError = 'ERROR';
+  LevelDebug = 'DEBUG';
+  BadRequest = 400;
+  BadGateway = 502;
+  GraphErrorMessage = 'The mailbox of jane@example.com is unavailable';
+  GraphErrorBody = '{"error":{"code":"ErrorItemNotFound","message":"' + GraphErrorMessage + '",' +
+    '"innerError":{"request-id":"req-123"}}}';
+  GraphErrorSummary = 'HTTP 400, code ErrorItemNotFound, request-id req-123';
+  GatewayDetail = 'upstream detail';
+  GatewayBody = '<html>' + GatewayDetail + '</html>';
+  ErrorKey = 'error';
 
 procedure TGraphHttpClientTests.Setup;
 begin
@@ -91,6 +153,41 @@ procedure TGraphHttpClientTests.ExecuteAndDiscard;
 begin
   var Response := FClient.Get('/me');
   Response.Free;
+end;
+
+procedure TGraphHttpClientTests.UseLoggingClient;
+begin
+  FClient.Free;
+  FLogLines := nil;
+  FClient := TGraphHttpClient.Create(DummyAccessToken, FFake,
+    procedure(const Level: string; const Message: string)
+    begin
+      FLogLines := FLogLines + [Format('%s %s', [Level, Message])];
+    end);
+end;
+
+function TGraphHttpClientTests.LoggedAt(const Level: string): string;
+begin
+  var Lines: TArray<string> := nil;
+  for var Line in FLogLines do
+  begin
+    if Line.StartsWith(Level) then
+      Lines := Lines + [Line];
+  end;
+
+  Result := string.Join(sLineBreak, Lines);
+end;
+
+function TGraphHttpClientTests.ErrorTextOfFailedGet(const StatusCode: Integer; const Body: string): string;
+begin
+  FFake.EnqueueResponse(StatusCode, Body);
+
+  const Response = FClient.Get('/me');
+  try
+    Result := Response.GetValue<string>(ErrorKey);
+  finally
+    Response.Free;
+  end;
 end;
 
 procedure TGraphHttpClientTests.Get_SendsAuthorizationAndContentType;
@@ -284,6 +381,148 @@ begin
 
   Assert.AreEqual('https://example.com/attachment', Response.HeaderValue('location'));
   Assert.AreEqual('', Response.HeaderValue(HeaderContentRange));
+end;
+
+procedure TGraphHttpClientTests.GetAbsoluteUrl_GraphUrl_SendsAuthorization;
+begin
+  FFake.EnqueueResponse(200, '{}');
+
+  FClient.GetAbsoluteUrl(GraphNextLink).Free;
+
+  Assert.AreEqual(GraphNextLink, FFake.LastRequest.Url);
+  Assert.AreEqual(ExpectedAuthorization, FFake.HeaderValue(0, HeaderAuthorization));
+end;
+
+procedure TGraphHttpClientTests.GetAbsoluteUrl_GraphUrlInOtherCase_IsAccepted;
+begin
+  FFake.EnqueueResponse(200, '{}');
+
+  FClient.GetAbsoluteUrl(GraphNextLinkInOtherCase).Free;
+
+  Assert.AreEqual(GraphNextLinkInOtherCase, FFake.LastRequest.Url);
+end;
+
+procedure TGraphHttpClientTests.GetAbsoluteUrl_UrlOutsideGraph_RaisesWithoutRequest(const Url: string);
+begin
+  Assert.WillRaise(
+    procedure
+    begin
+      FClient.GetAbsoluteUrl(Url).Free;
+    end,
+    EGraphApiException);
+
+  Assert.AreEqual(NoRequests, FFake.RequestCount);
+end;
+
+procedure TGraphHttpClientTests.GetAbsoluteUrl_EmptyUrl_RaisesWithoutRequest;
+begin
+  Assert.WillRaise(
+    procedure
+    begin
+      FClient.GetAbsoluteUrl(NoUrl).Free;
+    end,
+    EGraphApiException);
+
+  Assert.AreEqual(NoRequests, FFake.RequestCount);
+end;
+
+procedure TGraphHttpClientTests.GetAbsoluteUrlWithHeaders_GraphUrl_SendsExtraHeader;
+begin
+  FFake.EnqueueResponse(200, '{}');
+
+  FClient.GetAbsoluteUrlWithHeaders(GraphNextLink, [PreferTextBodyHeader]).Free;
+
+  Assert.AreEqual(GraphNextLink, FFake.LastRequest.Url);
+  Assert.AreEqual(PreferTextBody, FFake.HeaderValue(0, HeaderPrefer));
+end;
+
+procedure TGraphHttpClientTests.GetAbsoluteUrlWithHeaders_UrlOutsideGraph_RaisesWithoutRequest;
+begin
+  Assert.WillRaise(
+    procedure
+    begin
+      FClient.GetAbsoluteUrlWithHeaders(ForeignUrl, [PreferTextBodyHeader]).Free;
+    end,
+    EGraphApiException);
+
+  Assert.AreEqual(NoRequests, FFake.RequestCount);
+end;
+
+procedure TGraphHttpClientTests.GetUserPrefix_DotMailboxAddress_Raises(const MailboxAddress: string);
+begin
+  FClient.MailboxAddress := MailboxAddress;
+
+  Assert.WillRaise(
+    procedure
+    begin
+      FClient.GetUserPrefix;
+    end,
+    EInvalidGraphIdException);
+end;
+
+procedure TGraphHttpClientTests.GetUserPrefix_MailboxAddress_FillsOneSegment;
+begin
+  FClient.MailboxAddress := 'shared/../other@example.com';
+
+  const Prefix = FClient.GetUserPrefix;
+
+  Assert.AreEqual('/users/shared%2F..%2Fother%40example.com', Prefix);
+end;
+
+procedure TGraphHttpClientTests.Get_GraphError_LogsStatusCodeAndRequestIdAsError;
+begin
+  UseLoggingClient;
+
+  ErrorTextOfFailedGet(BadRequest, GraphErrorBody);
+
+  const ErrorLog = LoggedAt(LevelError);
+  Assert.AreEqual(Format('%s Graph API %s', [LevelError, GraphErrorSummary]), ErrorLog);
+end;
+
+procedure TGraphHttpClientTests.Get_GraphError_LogsBodyAsDebugOnly;
+begin
+  UseLoggingClient;
+
+  ErrorTextOfFailedGet(BadRequest, GraphErrorBody);
+
+  Assert.DoesNotContain(LoggedAt(LevelError), GraphErrorMessage);
+  Assert.Contains(LoggedAt(LevelDebug), GraphErrorBody);
+end;
+
+procedure TGraphHttpClientTests.Get_GraphError_ReportsGraphMessage;
+begin
+  const ErrorText = ErrorTextOfFailedGet(BadRequest, GraphErrorBody);
+
+  Assert.AreEqual(Format('Microsoft Graph API error (HTTP %d): %s', [BadRequest, GraphErrorMessage]), ErrorText);
+end;
+
+procedure TGraphHttpClientTests.Get_FailureWithoutGraphError_ReportsStatusWithoutBody;
+begin
+  const ErrorText = ErrorTextOfFailedGet(BadGateway, GatewayBody);
+
+  Assert.Contains(ErrorText, 'HTTP 502');
+  Assert.DoesNotContain(ErrorText, GatewayDetail);
+end;
+
+procedure TGraphHttpClientTests.PostRaw_NonSuccess_LogsSummaryAsError;
+begin
+  UseLoggingClient;
+  FFake.EnqueueResponse(BadRequest, GraphErrorBody);
+
+  FClient.PostRaw('/me/messages/MSG-1/attachments', '{}');
+
+  Assert.AreEqual(Format('%s Graph API %s', [LevelError, GraphErrorSummary]), LoggedAt(LevelError));
+end;
+
+procedure TGraphHttpClientTests.PutAbsoluteUrlBytes_NonSuccess_LogsSummaryAsError;
+begin
+  UseLoggingClient;
+  FFake.EnqueueResponse(BadRequest, GraphErrorBody);
+
+  const Payload: TBytes = [1, 2, 3];
+  FClient.PutAbsoluteUrlBytes(UploadUrl, Payload, UploadContentRange);
+
+  Assert.AreEqual(Format('%s Upload %s', [LevelError, GraphErrorSummary]), LoggedAt(LevelError));
 end;
 
 initialization

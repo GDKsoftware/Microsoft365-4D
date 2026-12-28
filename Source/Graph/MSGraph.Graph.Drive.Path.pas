@@ -19,9 +19,6 @@ type
       ChildrenSuffix = '/children';
       PathChildrenFormat = '%s:/%s:/children';
       ContentFormat = '%s:/%s:/content';
-      PercentFormat = '%%%.2X';
-
-    class function IsUnreserved(const Value: Byte): Boolean; static;
   public
     class function Normalize(const Path: string): string; static;
     class function Encode(const Path: string): string; static;
@@ -35,6 +32,7 @@ implementation
 
 uses
   System.SysUtils,
+  MSGraph.Graph.Path,
   MSGraph.Graph.Drive.Exceptions;
 
 const
@@ -102,26 +100,7 @@ end;
 
 class function TGraphDrivePath.EncodeSegment(const Segment: string): string;
 begin
-  const Bytes = TEncoding.UTF8.GetBytes(Segment);
-  const Builder = TStringBuilder.Create;
-  try
-    for var Value in Bytes do
-    begin
-      if IsUnreserved(Value) then
-        Builder.Append(Char(Value))
-      else
-        Builder.AppendFormat(PercentFormat, [Value]);
-    end;
-
-    Result := Builder.ToString;
-  finally
-    Builder.Free;
-  end;
-end;
-
-class function TGraphDrivePath.IsUnreserved(const Value: Byte): Boolean;
-begin
-  Result := CharInSet(Char(Value), ['A'..'Z', 'a'..'z', '0'..'9', '-', '.', '_', '~']);
+  Result := TGraphPath.EncodeSegment(Segment);
 end;
 
 end.

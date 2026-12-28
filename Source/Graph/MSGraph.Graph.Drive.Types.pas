@@ -26,6 +26,10 @@ type
     DrivePath: string;
     RootAddress: string;
 
+  strict private
+    class function EncodeId(const Id, MissingMessage, UnsafeMessage: string): string; static;
+
+  public
     class function ForMyDrive(const AccessToken: string): TGraphDriveConfig; static;
     class function ForDrive(const AccessToken, DriveId: string): TGraphDriveConfig; static;
     class function ForFolder(const AccessToken, DriveId, FolderId: string): TGraphDriveConfig; static;
@@ -84,16 +88,25 @@ implementation
 uses
   System.SysUtils,
   MSGraph.Graph.Drive.Exceptions,
-  MSGraph.Graph.Drive.Path;
-
-const
-  CurrentSegment = '.';
-  ParentSegment  = '..';
+  MSGraph.Graph.Path;
 
 resourcestring
-  SMissingDriveId  = 'A folder address needs the id of the drive';
-  SMissingFolderId = 'A folder address needs the id of the folder';
-  SUnsafeFolderId  = 'A folder address needs a real folder id, not "." or ".."';
+  SMissingDriveAddressId = 'A drive address needs the id of the drive';
+  SMissingDriveId        = 'A folder address needs the id of the drive';
+  SMissingFolderId       = 'A folder address needs the id of the folder';
+  SUnsafeDriveId         = 'A drive address needs a real drive id, not "." or ".."';
+  SUnsafeFolderId        = 'A folder address needs a real folder id, not "." or ".."';
+
+class function TGraphDriveConfig.EncodeId(const Id, MissingMessage, UnsafeMessage: string): string;
+begin
+  if Id.Trim.IsEmpty then
+    raise EGraphDriveValidationError.Create(0, '', MissingMessage);
+
+  if TGraphPath.IsDotSegment(Id) then
+    raise EGraphDriveValidationError.Create(0, '', UnsafeMessage);
+
+  Result := TGraphPath.EncodeSegment(Id);
+end;
 
 class function TGraphDriveConfig.ForMyDrive(const AccessToken: string): TGraphDriveConfig;
 begin
@@ -105,33 +118,22 @@ end;
 
 class function TGraphDriveConfig.ForDrive(const AccessToken, DriveId: string): TGraphDriveConfig;
 begin
+  const EncodedDriveId = EncodeId(DriveId, SMissingDriveAddressId, SUnsafeDriveId);
+
   Result.AccessToken := AccessToken;
   Result.BaseUrl     := GraphDriveDefaultBaseUrl;
-  Result.DrivePath   := Format(GraphDrivePathFormat, [DriveId]);
+  Result.DrivePath   := Format(GraphDrivePathFormat, [EncodedDriveId]);
   Result.RootAddress := GraphDriveRootAddress;
 end;
 
 class function TGraphDriveConfig.ForFolder(const AccessToken, DriveId, FolderId: string): TGraphDriveConfig;
 begin
-  const TrimmedDriveId = DriveId.Trim;
-  const HasDriveId = not TrimmedDriveId.IsEmpty;
-  if not HasDriveId then
-    raise EGraphDriveValidationError.Create(0, '', SMissingDriveId);
-
-  const TrimmedFolderId = FolderId.Trim;
-  const HasFolderId = not TrimmedFolderId.IsEmpty;
-  if not HasFolderId then
-    raise EGraphDriveValidationError.Create(0, '', SMissingFolderId);
-
-  const IsDotSegment = ((FolderId = CurrentSegment) or (FolderId = ParentSegment));
-  if IsDotSegment then
-    raise EGraphDriveValidationError.Create(0, '', SUnsafeFolderId);
-
-  const EncodedFolderId = TGraphDrivePath.EncodeSegment(FolderId);
+  const EncodedDriveId  = EncodeId(DriveId, SMissingDriveId, SUnsafeDriveId);
+  const EncodedFolderId = EncodeId(FolderId, SMissingFolderId, SUnsafeFolderId);
 
   Result.AccessToken := AccessToken;
   Result.BaseUrl     := GraphDriveDefaultBaseUrl;
-  Result.DrivePath   := Format(GraphDrivePathFormat, [DriveId]);
+  Result.DrivePath   := Format(GraphDrivePathFormat, [EncodedDriveId]);
   Result.RootAddress := Format(GraphDriveItemAddressFormat, [EncodedFolderId]);
 end;
 
