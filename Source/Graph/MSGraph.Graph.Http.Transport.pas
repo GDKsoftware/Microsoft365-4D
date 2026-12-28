@@ -10,12 +10,17 @@ uses
 type
   TNetHttpTransport = class(TInterfacedObject, IGraphHttpTransport)
   strict private
+    function CreateHttpClient: THTTPClient;
+    function ExecuteOnce(const Request: TGraphHttpRequest): TGraphHttpResponse;
+    function ExecuteBinaryOnce(const Request: TGraphHttpRequest): TGraphHttpResponse;
     function Send(const HttpClient: THTTPClient; const Request: TGraphHttpRequest): IHTTPResponse;
     function SendPost(const HttpClient: THTTPClient; const Request: TGraphHttpRequest): IHTTPResponse;
     function SendPatch(const HttpClient: THTTPClient; const Request: TGraphHttpRequest): IHTTPResponse;
     function SendPut(const HttpClient: THTTPClient; const Request: TGraphHttpRequest): IHTTPResponse;
     function BuildResponse(const Source: IHTTPResponse): TGraphHttpResponse;
   public
+    // Both follow redirects themselves: the Authorization header goes only to
+    // the scheme, host and port of the request, see TGraphRedirect.
     function Execute(const Request: TGraphHttpRequest): TGraphHttpResponse;
     function ExecuteBinary(const Request: TGraphHttpRequest): TGraphHttpResponse;
   end;
@@ -25,7 +30,8 @@ implementation
 uses
   System.Classes,
   System.SysUtils,
-  MSGraph.OAuth2.Types;
+  MSGraph.OAuth2.Types,
+  MSGraph.Graph.Http.Redirect.Follower;
 
 const
   MethodGet = 'GET';
@@ -36,9 +42,27 @@ const
   UploadConnectionTimeout = 60000;
   UploadResponseTimeout = 120000;
 
+{ TNetHttpTransport }
+
 function TNetHttpTransport.Execute(const Request: TGraphHttpRequest): TGraphHttpResponse;
 begin
-  var HttpClient := THTTPClient.Create;
+  Result := TGraphRedirectFollower.Follow(Request, ExecuteOnce);
+end;
+
+function TNetHttpTransport.ExecuteBinary(const Request: TGraphHttpRequest): TGraphHttpResponse;
+begin
+  Result := TGraphRedirectFollower.Follow(Request, ExecuteBinaryOnce);
+end;
+
+function TNetHttpTransport.CreateHttpClient: THTTPClient;
+begin
+  Result := THTTPClient.Create;
+  Result.HandleRedirects := False;
+end;
+
+function TNetHttpTransport.ExecuteOnce(const Request: TGraphHttpRequest): TGraphHttpResponse;
+begin
+  var HttpClient := CreateHttpClient;
   try
     const Response = Send(HttpClient, Request);
 
@@ -49,9 +73,9 @@ begin
   end;
 end;
 
-function TNetHttpTransport.ExecuteBinary(const Request: TGraphHttpRequest): TGraphHttpResponse;
+function TNetHttpTransport.ExecuteBinaryOnce(const Request: TGraphHttpRequest): TGraphHttpResponse;
 begin
-  var HttpClient := THTTPClient.Create;
+  var HttpClient := CreateHttpClient;
   try
     var ResponseStream := TBytesStream.Create;
     try

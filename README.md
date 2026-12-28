@@ -280,7 +280,9 @@ Every id a client puts in a Graph path fills exactly one path segment. Message, 
 
 When Graph answers with an error, the log callback gets one `ERROR` line with the HTTP status, Graph's error code and the request id, for example `Graph API HTTP 404, code ErrorItemNotFound, request-id 0f6c...`. The response body is logged at `DEBUG` only. The exception text holds the status and Graph's own error message; a response without a Graph error object gives the status alone.
 
-A failed token request raises `EOAuth2TokenRequestException`. Its message holds the HTTP status and the error code of the token endpoint, such as `invalid_grant`. The description that Microsoft sends along, which can name accounts and trace ids, is available in `ErrorDescription`; `StatusCode` and `ErrorCode` are properties as well.
+The transport (`TNetHttpTransport`, used by every client including the drive client) follows redirects itself, up to five in a row; one more raises `EGraphApiException`. The `Authorization` header travels along only while the redirect stays on the scheme, host and port of the original request. A redirect to another host, such as the download address behind a `/content` call, is followed without that header. A redirect from `https` to `http` raises `EGraphApiException`. A `303`, and a `301` or `302` that answers a `POST`, continues as a `GET` without body.
+
+A failed token request raises `EOAuth2TokenRequestException`. Its message holds the HTTP status and the error code of the token endpoint, such as `invalid_grant`. The description that Microsoft sends along, which can name accounts and trace ids, is available in `ErrorDescription`; `StatusCode` and `ErrorCode` are properties as well. The token request goes to the token endpoint only: a redirect answer is not followed and raises this exception with its status.
 
 ## Project Structure
 
@@ -300,6 +302,8 @@ Source/
     MSGraph.Graph.Http.pas                -Graph API HTTP client with error handling
     MSGraph.Graph.Http.Redaction.pas      -Masks sensitive query parameters before logging a URL
     MSGraph.Graph.Http.ErrorSummary.pas   -Status, error code and request id of a failed response, for the log
+    MSGraph.Graph.Http.Redirect.pas       -Rules for following a redirect and for keeping the Authorization header
+    MSGraph.Graph.Http.Redirect.Follower.pas -Follows redirects up to the limit
     MSGraph.Graph.Path.pas                -Percent-encodes an id into one path segment
     MSGraph.Graph.JsonHelper.pas          -JSON parsing utilities (TGraphJson)
     MSGraph.Graph.Mail.Types.pas          -Mail record types (TMailMessage, TMailFolder, etc.)

@@ -98,7 +98,10 @@ function TOAuth2Client.PostTokenRequest(const PostData: TStringList): TOAuth2Tok
 begin
   var HttpClient := THTTPClient.Create;
   try
-    HttpClient.ContentType := ContentTypeFormUrlEncoded;
+    // The form holds the client secret, the code or the refresh token, so it
+    // goes to the token endpoint only: a redirect is returned as the answer.
+    HttpClient.HandleRedirects := False;
+    HttpClient.ContentType     := ContentTypeFormUrlEncoded;
     var Response := HttpClient.Post(FConfig.TokenUrl, PostData);
     const ResponseBody = Response.ContentAsString;
     if Response.StatusCode <> 200 then

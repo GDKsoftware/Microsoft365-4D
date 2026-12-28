@@ -92,6 +92,8 @@
         <DCCReference Include="MSGraph.Graph.Http.Tests.pas"/>
         <DCCReference Include="MSGraph.Graph.Http.Redaction.Tests.pas"/>
         <DCCReference Include="MSGraph.Graph.Http.ErrorSummary.Tests.pas"/>
+        <DCCReference Include="MSGraph.Graph.Http.Redirect.Tests.pas"/>
+        <DCCReference Include="MSGraph.Graph.Http.Redirect.Follower.Tests.pas"/>
         <DCCReference Include="MSGraph.Graph.Path.Tests.pas"/>
         <DCCReference Include="MSGraph.Graph.Contacts.Tests.pas"/>
         <DCCReference Include="MSGraph.Graph.Mail.Tests.pas"/>
