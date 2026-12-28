@@ -34,6 +34,7 @@ type
       TentativelyAcceptAction = 'tentativelyAccept';
       TeamsProvider = 'teamsForBusiness';
       NoEventChanges = 'The event changes are empty: set at least one field';
+      EventActionEndpointFormat = '%s/%s';
 
     function DateTimeToISO8601(const Value: TDateTime): string;
     function DateTimeTimeZone(const Value: TDateTime; const TimeZone: string): TJSONObject;
@@ -52,6 +53,7 @@ type
 
     function EndpointCalendarView: string;
     function EndpointEvents: string;
+    function EventEndpoint(const EventId: string): string;
     function EndpointGetSchedule: string;
 
     class function ParseAttendee(const AttendeeObj: TJSONObject): TAttendee; static;
@@ -111,6 +113,7 @@ uses
   System.SysUtils,
   System.NetEncoding,
   System.Generics.Collections,
+  MSGraph.Graph.Path,
   MSGraph.Graph.JsonHelper;
 
 constructor TCalendarClient.Create(const AccessToken: string; const LogProc: TLogProc);
@@ -142,6 +145,11 @@ end;
 function TCalendarClient.EndpointEvents: string;
 begin
   Result := FGraphClient.GetUserPrefix + '/events';
+end;
+
+function TCalendarClient.EventEndpoint(const EventId: string): string;
+begin
+  Result := TGraphPath.ItemEndpoint(EndpointEvents, EventId);
 end;
 
 function TCalendarClient.EndpointGetSchedule: string;
@@ -552,7 +560,8 @@ end;
 
 function TCalendarClient.GetEvent(const EventId: string): TCalendarEvent;
 begin
-  var Response := FGraphClient.Get(EndpointEvents + '/' + EventId,
+  const Endpoint = EventEndpoint(EventId);
+  var Response := FGraphClient.Get(Endpoint,
     '$select=id,subject,start,end,location,organizer,attendees,isAllDay,isCancelled,webLink,body,bodyPreview,recurrence,sensitivity,showAs,isOnlineMeeting,onlineMeeting');
   try
     if TGraphJson.HasError(Response) then
@@ -618,7 +627,7 @@ end;
 
 function TCalendarClient.PatchEvent(const EventId: string; const EventObj: TJSONObject): TCreateEventResult;
 begin
-  const Endpoint = Format('%s/%s', [EndpointEvents, EventId]);
+  const Endpoint = EventEndpoint(EventId);
   const Response = FGraphClient.Patch(Endpoint, EventObj.ToJSON);
   try
     if TGraphJson.HasError(Response) then
@@ -632,7 +641,8 @@ end;
 
 function TCalendarClient.DeleteEvent(const EventId: string): Boolean;
 begin
-  var Response := FGraphClient.Delete(EndpointEvents + '/' + EventId);
+  const Endpoint = EventEndpoint(EventId);
+  var Response := FGraphClient.Delete(Endpoint);
   try
     Result := not TGraphJson.HasError(Response);
   finally
@@ -723,7 +733,9 @@ end;
 
 function TCalendarClient.PostResponse(const EventId: string; const Action: string; const RequestObj: TJSONObject): Boolean;
 begin
-  const Response = FGraphClient.Post(EndpointEvents + '/' + EventId + '/' + Action, RequestObj.ToJSON);
+  const EventPath = EventEndpoint(EventId);
+  const Endpoint  = Format(EventActionEndpointFormat, [EventPath, Action]);
+  const Response = FGraphClient.Post(Endpoint, RequestObj.ToJSON);
   try
     Result := not TGraphJson.HasError(Response);
     if not Result then

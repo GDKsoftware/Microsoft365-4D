@@ -17,6 +17,7 @@ type
     FOwnsClient: Boolean;
 
     function SiteEndpoint(const SiteId: string): string;
+    function DriveItemEndpoint(const SiteId: string; const ItemId: string): string;
 
     class function ParseSite(const SiteObj: TJSONObject): TSite; static;
     class function ParseDriveItem(const ItemObj: TJSONObject): TDriveItem; static;
@@ -27,6 +28,9 @@ type
 
     const
       EndpointSites = '/sites';
+      DriveItemsEndpointFormat = '%s/drive/items';
+      SitePagesEndpointFormat = '%s/pages';
+      SitePageContentEndpointFormat = '%s/microsoft.graph.sitePage';
       DownloadUrlKey = '@microsoft.graph.downloadUrl';
       DriveItemSelect = '$select=id,name,size,webUrl,createdDateTime,lastModifiedDateTime,file,folder,parentReference,' +
         DownloadUrlKey;
@@ -57,6 +61,7 @@ uses
   System.NetEncoding,
   System.Generics.Collections,
   System.Generics.Defaults,
+  MSGraph.Graph.Path,
   MSGraph.Graph.JsonHelper;
 
 constructor TSharePointClient.Create(const AccessToken: string; const LogProc: TLogProc);
@@ -82,7 +87,15 @@ end;
 
 function TSharePointClient.SiteEndpoint(const SiteId: string): string;
 begin
-  Result := EndpointSites + '/' + TNetEncoding.URL.Encode(SiteId);
+  Result := TGraphPath.ItemEndpoint(EndpointSites, SiteId);
+end;
+
+function TSharePointClient.DriveItemEndpoint(const SiteId: string; const ItemId: string): string;
+begin
+  const SitePath       = SiteEndpoint(SiteId);
+  const DriveItemsPath = Format(DriveItemsEndpointFormat, [SitePath]);
+
+  Result := TGraphPath.ItemEndpoint(DriveItemsPath, ItemId);
 end;
 
 class function TSharePointClient.ParseSite(const SiteObj: TJSONObject): TSite;
@@ -205,8 +218,7 @@ begin
   if FolderId.Trim.IsEmpty then
     Endpoint := SiteEndpoint(SiteId) + '/drive/root/children'
   else
-    Endpoint := SiteEndpoint(SiteId) + '/drive/items/' +
-      TNetEncoding.URL.Encode(FolderId) + '/children';
+    Endpoint := DriveItemEndpoint(SiteId, FolderId) + '/children';
 
   var QueryParams := Format(DriveItemPageQueryFormat, [ActualTop]);
 
@@ -311,7 +323,7 @@ end;
 
 function TSharePointClient.GetDriveItemContent(const SiteId: string; const ItemId: string): TDriveItem;
 begin
-  var Endpoint := SiteEndpoint(SiteId) + '/drive/items/' + TNetEncoding.URL.Encode(ItemId);
+  var Endpoint := DriveItemEndpoint(SiteId, ItemId);
 
   var Response := FGraphClient.Get(Endpoint, DriveItemSelect);
   try
@@ -326,7 +338,7 @@ end;
 
 function TSharePointClient.DownloadDriveItemBytes(const SiteId: string; const Item: TDriveItem): TBytes;
 begin
-  var Endpoint := SiteEndpoint(SiteId) + '/drive/items/' + TNetEncoding.URL.Encode(Item.Id) + '/content';
+  var Endpoint := DriveItemEndpoint(SiteId, Item.Id) + '/content';
   Result := FGraphClient.GetRawBytes(Endpoint);
 end;
 
@@ -435,8 +447,10 @@ end;
 
 function TSharePointClient.GetSitePageContent(const SiteId: string; const PageId: string): TSitePage;
 begin
-  var Endpoint := SiteEndpoint(SiteId) + '/pages/' + TNetEncoding.URL.Encode(PageId) +
-    '/microsoft.graph.sitePage';
+  const SitePath  = SiteEndpoint(SiteId);
+  const PagesPath = Format(SitePagesEndpointFormat, [SitePath]);
+  const PagePath  = TGraphPath.ItemEndpoint(PagesPath, PageId);
+  const Endpoint  = Format(SitePageContentEndpointFormat, [PagePath]);
 
   var Response := FGraphClient.Get(Endpoint,
     '$select=id,title,name,webUrl,description,createdDateTime,lastModifiedDateTime&$expand=canvasLayout');

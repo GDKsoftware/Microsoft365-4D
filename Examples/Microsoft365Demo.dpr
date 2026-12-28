@@ -24,6 +24,9 @@ uses
   MSGraph.Graph.SharePoint.Types in '..\Source\Graph\MSGraph.Graph.SharePoint.Types.pas',
   MSGraph.Graph.SharePoint.Interfaces in '..\Source\Graph\MSGraph.Graph.SharePoint.Interfaces.pas',
   MSGraph.Graph.SharePoint in '..\Source\Graph\MSGraph.Graph.SharePoint.pas',
+  Microsoft365Demo.AttachmentFile in 'Microsoft365Demo.AttachmentFile.pas',
+  Microsoft365Demo.CallbackQuery in 'Microsoft365Demo.CallbackQuery.pas',
+  Microsoft365Demo.CallbackPage in 'Microsoft365Demo.CallbackPage.pas',
   Microsoft365Demo.CallbackServer in 'Microsoft365Demo.CallbackServer.pas',
   Microsoft365Demo.App in 'Microsoft365Demo.App.pas';
 

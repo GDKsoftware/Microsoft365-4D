@@ -46,7 +46,8 @@ uses
   System.Net.URLClient,
   System.NetConsts,
   System.NetEncoding,
-  System.DateUtils;
+  System.DateUtils,
+  MSGraph.OAuth2.Exceptions;
 
 constructor TOAuth2Client.Create(const Config: TOAuth2Config; const LogProc: TLogProc);
 begin
@@ -99,13 +100,11 @@ begin
   try
     HttpClient.ContentType := ContentTypeFormUrlEncoded;
     var Response := HttpClient.Post(FConfig.TokenUrl, PostData);
+    const ResponseBody = Response.ContentAsString;
     if Response.StatusCode <> 200 then
-    begin
-      raise EOAuth2Exception.CreateFmt('Token request failed with status %d: %s',
-        [Response.StatusCode, Response.ContentAsString]);
-    end;
+      raise EOAuth2TokenRequestException.Create(Response.StatusCode, ResponseBody);
 
-    Result := ParseTokenResponse(Response.ContentAsString);
+    Result := ParseTokenResponse(ResponseBody);
   finally
     HttpClient.Free;
   end;

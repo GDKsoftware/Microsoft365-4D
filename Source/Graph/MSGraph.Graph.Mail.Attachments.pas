@@ -121,6 +121,7 @@ const
 
   ErrorCodeAttachmentBelowMinimum = 'ErrorAttachmentSizeShouldNotBeLessThanMinimumSize';
   SessionExpiredReason = 'the upload session has expired';
+  NoErrorDetails = 'the response carries no error message';
   SharedMailboxRestrictionHint = 'If this is a shared or delegated mailbox: Microsoft Graph does ' +
     'not allow large attachments there while the application uses delegated permissions, so use ' +
     'application permissions instead';
@@ -576,7 +577,7 @@ begin
   Result := ErrorMember(Response.Content, 'message');
 
   if Result.IsEmpty then
-    Result := Response.Content;
+    Result := NoErrorDetails;
 end;
 
 function TAttachmentUploader.ErrorMember(const ResponseContent: string;

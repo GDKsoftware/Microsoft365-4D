@@ -30,13 +30,16 @@ type
     function BuildAuthorizationHeader: TArray<TNetHeader>;
     function BuildUploadHeaders(const ContentRange: string): TArray<TNetHeader>;
     function ExecuteRequest(const Method: string; const Url: string; const Body: string = ''): TJSONObject;
-    function ParseResponse(const StatusCode: Integer; const ResponseText: string): TJSONObject;
+    function ParseResponse(const Response: TGraphHttpResponse): TJSONObject;
     function ParseErrorResponse(const StatusCode: Integer; const ResponseText: string): TJSONObject;
     procedure ValidateAccessToken;
+    procedure GuardGraphUrl(const FullUrl: string);
     procedure LogRequest(const Method: string; const Url: string);
+    procedure LogFailure(const Operation: string; const Response: TGraphHttpResponse);
 
     const
       GraphBaseUrl = 'https://graph.microsoft.com/v1.0';
+      UsersEndpoint = '/users';
       HeaderAuthorization = 'Authorization';
       HeaderContentType = 'Content-Type';
       HeaderContentRange = 'Content-Range';
@@ -50,7 +53,12 @@ type
       MethodDelete = 'DELETE';
       LogDebug = 'DEBUG';
       LogError = 'ERROR';
-      LogFormatGraphHttpError = 'Graph API HTTP %d - %s';
+      LogOperationGraphApi = 'Graph API';
+      LogOperationUpload = 'Upload';
+      LogFormatFailure = '%s %s';
+      LogFormatFailureBody = '%s response body: %s';
+      ErrorFormatStatusOnly = 'HTTP %d: the response carries no Graph error';
+      ErrorFormatForeignUrl = 'Refusing to send the access token to a URL outside %s';
   public
     constructor Create(const AccessToken: string; const LogProc: TLogProc = nil); overload;
     constructor Create(const AccessToken: string; const Transport: IGraphHttpTransport;
@@ -89,8 +97,9 @@ type
 implementation
 
 uses
-  System.NetEncoding,
   MSGraph.Graph.JsonHelper,
+  MSGraph.Graph.Path,
+  MSGraph.Graph.Http.ErrorSummary,
   MSGraph.Graph.Http.Redaction,
   MSGraph.Graph.Http.Transport;
 
@@ -124,6 +133,14 @@ end;
 procedure TGraphHttpClient.LogRequest(const Method: string; const Url: string);
 begin
   Log(LogDebug, Format('%s %s', [Method, TGraphUrlRedactor.Redact(Url)]));
+end;
+
+procedure TGraphHttpClient.LogFailure(const Operation: string; const Response: TGraphHttpResponse);
+begin
+  const Summary = TGraphErrorSummary.Describe(Response.StatusCode, Response.Content);
+
+  Log(LogError, Format(LogFormatFailure, [Operation, Summary]));
+  Log(LogDebug, Format(LogFormatFailureBody, [Operation, Response.Content]));
 end;
 
 function TGraphHttpClient.BuildUrl(const Endpoint: string; const QueryParams: string): string;
@@ -170,9 +187,15 @@ begin
     raise EGraphApiException.Create('No access token provided. Please authenticate first.');
 end;
 
+procedure TGraphHttpClient.GuardGraphUrl(const FullUrl: string);
+begin
+  if not TGraphPath.IsUnderBaseUrl(FullUrl, GraphBaseUrl) then
+    raise EGraphApiException.CreateFmt(ErrorFormatForeignUrl, [GraphBaseUrl]);
+end;
+
 function TGraphHttpClient.ParseErrorResponse(const StatusCode: Integer; const ResponseText: string): TJSONObject;
 begin
-  var DefaultError := Format('HTTP %d: %s', [StatusCode, ResponseText]);
+  var DefaultError := Format(ErrorFormatStatusOnly, [StatusCode]);
 
   var ErrorObj := TJSONObject.ParseJSONValue(ResponseText) as TJSONObject;
   if not Assigned(ErrorObj) then
@@ -203,14 +226,14 @@ begin
   end;
 end;
 
-function TGraphHttpClient.ParseResponse(const StatusCode: Integer; const ResponseText: string): TJSONObject;
+function TGraphHttpClient.ParseResponse(const Response: TGraphHttpResponse): TJSONObject;
 begin
-  const IsSuccess = (StatusCode >= 200) and (StatusCode < 300);
+  const ResponseText = Response.Content;
 
-  if not IsSuccess then
+  if not Response.IsSuccess then
   begin
-    Log(LogError, Format(LogFormatGraphHttpError, [StatusCode, ResponseText]));
-    Result := ParseErrorResponse(StatusCode, ResponseText);
+    LogFailure(LogOperationGraphApi, Response);
+    Result := ParseErrorResponse(Response.StatusCode, ResponseText);
     Exit;
   end;
 
@@ -247,7 +270,7 @@ begin
     Request.Headers := BuildHeaders;
 
   var Response := FTransport.Execute(Request);
-  Result := ParseResponse(Response.StatusCode, Response.Content);
+  Result := ParseResponse(Response);
 end;
 
 function TGraphHttpClient.Get(const Endpoint: string; const QueryParams: string): TJSONObject;
@@ -301,6 +324,8 @@ end;
 
 function TGraphHttpClient.GetAbsoluteUrl(const FullUrl: string): TJSONObject;
 begin
+  GuardGraphUrl(FullUrl);
+
   LogRequest(MethodGet, FullUrl);
   Result := ExecuteRequest(MethodGet, FullUrl);
 end;
@@ -308,6 +333,8 @@ end;
 function TGraphHttpClient.GetAbsoluteUrlWithHeaders(const FullUrl: string;
   const ExtraHeaders: TArray<string>): TJSONObject;
 begin
+  GuardGraphUrl(FullUrl);
+
   var ParsedHeaders: TArray<TNetHeader>;
   SetLength(ParsedHeaders, Length(ExtraHeaders));
 
@@ -350,7 +377,7 @@ begin
   Result := FTransport.Execute(Request);
 
   if not Result.IsSuccess then
-    Log(LogError, Format(LogFormatGraphHttpError, [Result.StatusCode, Result.Content]));
+    LogFailure(LogOperationGraphApi, Result);
 end;
 
 function TGraphHttpClient.Patch(const Endpoint: string; const Body: string): TJSONObject;
@@ -381,7 +408,7 @@ begin
   Result := FTransport.Execute(Request);
 
   if not Result.IsSuccess then
-    Log(LogError, Format('Upload HTTP %d - %s', [Result.StatusCode, Result.Content]));
+    LogFailure(LogOperationUpload, Result);
 end;
 
 function TGraphHttpClient.DeleteAbsoluteUrl(const FullUrl: string): TGraphHttpResponse;
@@ -400,7 +427,7 @@ begin
   if FMailboxAddress.Trim.IsEmpty then
     Result := '/me'
   else
-    Result := '/users/' + TNetEncoding.URL.Encode(FMailboxAddress);
+    Result := TGraphPath.ItemEndpoint(UsersEndpoint, FMailboxAddress);
 end;
 
 function TGraphHttpClient.IsSharedMailbox: Boolean;

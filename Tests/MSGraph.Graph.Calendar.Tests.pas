@@ -95,6 +95,28 @@ type
     procedure CreateEvent_DottedTimeLocale_PostsColonSeparatedTime;
     [Test]
     procedure ListEvents_DottedTimeLocale_QueriesColonSeparatedTime;
+
+    [Test]
+    [TestCase('Slash', 'AAA/cancel,AAA%2Fcancel')]
+    [TestCase('Query', 'AAA?x=1,AAA%3Fx%3D1')]
+    [TestCase('Fragment', 'AAA#x,AAA%23x')]
+    [TestCase('Percent', 'AAA%2Fx,AAA%252Fx')]
+    [TestCase('ParentInsideId', 'AAA/../BBB,AAA%2F..%2FBBB')]
+    [TestCase('Base64Padding', 'AAMk-_x=,AAMk-_x%3D')]
+    procedure AcceptEvent_IdWithReservedCharacters_KeepsIdInOneSegment(const EventId, EncodedId: string);
+    [Test]
+    procedure GetEvent_IdWithSlash_KeepsIdInOneSegment;
+    [Test]
+    procedure ChangeEvent_IdWithSlash_KeepsIdInOneSegment;
+    [Test]
+    procedure DeleteEvent_IdWithSlash_KeepsIdInOneSegment;
+    [Test]
+    [TestCase('Current', '.')]
+    [TestCase('Parent', '..')]
+    [TestCase('Blank', ' ')]
+    procedure DeleteEvent_UnusableId_RaisesWithoutRequest(const EventId: string);
+    [Test]
+    procedure AcceptEvent_EmptyId_RaisesWithoutRequest;
   end;
 
 implementation
@@ -102,6 +124,7 @@ implementation
 uses
   System.DateUtils,
   MSGraph.Graph.JsonHelper,
+  MSGraph.Graph.Path,
   MSGraph.Graph.Calendar;
 
 const
@@ -146,6 +169,12 @@ const
   FinnishLocale = 'fi-FI';
   DottedTimeSeparator = '.';
   EventPeriodQuery = 'startDateTime=2026-09-20T09%3A00%3A00&endDateTime=2026-09-20T09%3A30%3A00';
+  EventsUrl = 'https://graph.microsoft.com/v1.0/me/events';
+  AcceptUrlFormat = EventsUrl + '/%s/accept';
+  EventIdWithSlash = 'AAA/BBB';
+  EventUrlWithEncodedSlash = EventsUrl + '/AAA%2FBBB';
+  NoEventId = '';
+  DeleteMethod = 'DELETE';
 
 procedure TEventSensitivityTests.FromGraphValue_KnownValue_RoundTripsThroughGraphValue(const Value: string);
 begin
@@ -508,6 +537,71 @@ begin
   FCalendarClient.DeclineEvent(EventId, NoComment, NotSent);
 
   Assert.IsTrue(FFake.LastRequest.Url.EndsWith(DeclinePath));
+end;
+
+procedure TCalendarClientTests.AcceptEvent_IdWithReservedCharacters_KeepsIdInOneSegment(const EventId, EncodedId: string);
+begin
+  FFake.EnqueueResponse(202, NoComment);
+
+  FCalendarClient.AcceptEvent(EventId, NoComment, NotSent);
+
+  Assert.AreEqual(Format(AcceptUrlFormat, [EncodedId]), FFake.LastRequest.Url);
+end;
+
+procedure TCalendarClientTests.GetEvent_IdWithSlash_KeepsIdInOneSegment;
+begin
+  FFake.EnqueueResponse(200, PlainEventResponse);
+
+  FCalendarClient.GetEvent(EventIdWithSlash);
+
+  const RequestUrl = FFake.LastRequest.Url;
+  Assert.StartsWith(EventUrlWithEncodedSlash + '?', RequestUrl);
+end;
+
+procedure TCalendarClientTests.ChangeEvent_IdWithSlash_KeepsIdInOneSegment;
+begin
+  FFake.EnqueueResponse(200, EventCreatedResponse);
+  var Changes := Default(TEventChanges);
+  Changes.Subject := EventSubject;
+
+  FCalendarClient.ChangeEvent(EventIdWithSlash, Changes);
+
+  Assert.AreEqual(PatchMethod, FFake.LastRequest.Method);
+  Assert.AreEqual(EventUrlWithEncodedSlash, FFake.LastRequest.Url);
+end;
+
+procedure TCalendarClientTests.DeleteEvent_IdWithSlash_KeepsIdInOneSegment;
+begin
+  FFake.EnqueueResponse(204, NoComment);
+
+  FCalendarClient.DeleteEvent(EventIdWithSlash);
+
+  Assert.AreEqual(DeleteMethod, FFake.LastRequest.Method);
+  Assert.AreEqual(EventUrlWithEncodedSlash, FFake.LastRequest.Url);
+end;
+
+procedure TCalendarClientTests.DeleteEvent_UnusableId_RaisesWithoutRequest(const EventId: string);
+begin
+  Assert.WillRaise(
+    procedure
+    begin
+      FCalendarClient.DeleteEvent(EventId);
+    end,
+    EInvalidGraphIdException);
+
+  Assert.AreEqual(NoRequests, FFake.RequestCount);
+end;
+
+procedure TCalendarClientTests.AcceptEvent_EmptyId_RaisesWithoutRequest;
+begin
+  Assert.WillRaise(
+    procedure
+    begin
+      FCalendarClient.AcceptEvent(NoEventId, NoComment, NotSent);
+    end,
+    EInvalidGraphIdException);
+
+  Assert.AreEqual(NoRequests, FFake.RequestCount);
 end;
 
 function TCalendarClientTests.PostedEventJson: TJSONObject;

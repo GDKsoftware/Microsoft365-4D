@@ -21,6 +21,7 @@ type
     procedure LogHandler(const Level: string; const Message: string);
     procedure EnsureValidToken;
     procedure PrintSeparator;
+    function AttachmentFolder: string;
 
     procedure DoAuthenticate;
     procedure DoListMessages;
@@ -58,7 +59,11 @@ uses
   MSGraph.Graph.Calendar,
   MSGraph.Graph.Contacts,
   MSGraph.Graph.SharePoint,
+  Microsoft365Demo.AttachmentFile,
   Microsoft365Demo.CallbackServer;
+
+const
+  AttachmentFolderName = 'Microsoft365Demo';
 
 constructor TDemoApp.Create(const Config: TOAuth2Config);
 begin
@@ -88,6 +93,13 @@ end;
 procedure TDemoApp.PrintSeparator;
 begin
   Writeln(StringOfChar('-', 60));
+end;
+
+function TDemoApp.AttachmentFolder: string;
+begin
+  const DownloadsPath = TPath.GetDownloadsPath;
+
+  Result := TPath.Combine(DownloadsPath, AttachmentFolderName);
 end;
 
 procedure TDemoApp.EnsureValidToken;
@@ -126,10 +138,10 @@ begin
 
     var AuthUrl := FOAuthClient.GenerateAuthorizationUrl(PKCESession);
 
-    var CallbackServer := TCallbackServer.Create(FConfig.Port);
+    var CallbackServer := TCallbackServer.Create(FConfig.Port, PKCESession.State);
     try
       CallbackServer.Start;
-      Writeln('Callback server listening on http://localhost:', FConfig.Port, '/oauth/callback');
+      Writeln('Callback server listening on http://127.0.0.1:', FConfig.Port, '/oauth/callback');
       Writeln('Opening browser for Microsoft login...');
 
   {$IFDEF MSWINDOWS}
@@ -240,10 +252,10 @@ begin
     begin
       if Att.IsInline then
         Continue;
-      Writeln('Attachment:    ', Att.Name, ' saving in ', TPath.Combine(TPath.GetLibraryPath, Att.Name), '...');
       var AttWithContent := Mail.GetAttachmentContent(MessageId, Att.Id);
       var ContentBytes := TNetEncoding.Base64.DecodeStringToBytes(AttWithContent.ContentBytes);
-      TFile.WriteAllBytes(TPath.Combine(TPath.GetLibraryPath, Att.Name), ContentBytes);
+      const SavedPath = TAttachmentFile.Save(AttachmentFolder, Att.Name, ContentBytes);
+      Writeln('Attachment:    ', Att.Name, ' saved as ', SavedPath);
     end;
 
   finally

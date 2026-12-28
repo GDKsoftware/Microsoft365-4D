@@ -268,7 +268,19 @@ Request.ETag := Item.ETag;
 Drive.Upload(Request, TEncoding.UTF8.GetBytes('# Idea'));
 ```
 
+A drive id and a folder id each fill one path segment: `ForDrive` and `ForFolder` percent-encode them and raise `EGraphDriveValidationError` for an empty id, `.` or `..`.
+
 `IfMatch` fails with `EGraphDrivePreconditionFailedError` when someone else changed the file since `GetItem`; `FailIfExists` fails with `EGraphDriveConflictError` when the name is taken. `Delta('')` starts a delta query and `LatestDeltaLink` returns a link that only reports changes from now on; follow `NextLink` until the page carries a `DeltaLink`, and start over when a link raises `EGraphDriveResyncRequiredError`. The client only follows next and delta links that point at its own Graph base URL, so the access token never leaves for another host, and `DownloadContent` sends no token at all because download URLs are pre-authenticated.
+
+### 12. Ids, Links and Error Details
+
+Every id a client puts in a Graph path fills exactly one path segment. Message, folder, attachment, event, contact, site, drive item and page ids and the `MailboxAddress` are percent-encoded: everything outside `A-Z a-z 0-9 - . _ ~` becomes `%XX`, so a `/`, `?`, `#` or `%` in an id stays part of the id. An id that is empty, `.` or `..` raises `EInvalidGraphIdException` before any request is sent. Pass ids as Graph returned them, not percent-encoded.
+
+`DeltaSyncMessages` and the paging of `SearchEvents` follow a delta link or next link only when it starts with the Graph base URL (`https://graph.microsoft.com/v1.0/`). `GetAbsoluteUrl` and `GetAbsoluteUrlWithHeaders` raise `EGraphApiException` for any other URL, so these calls send the access token to Microsoft Graph only.
+
+When Graph answers with an error, the log callback gets one `ERROR` line with the HTTP status, Graph's error code and the request id, for example `Graph API HTTP 404, code ErrorItemNotFound, request-id 0f6c...`. The response body is logged at `DEBUG` only. The exception text holds the status and Graph's own error message; a response without a Graph error object gives the status alone.
+
+A failed token request raises `EOAuth2TokenRequestException`. Its message holds the HTTP status and the error code of the token endpoint, such as `invalid_grant`. The description that Microsoft sends along, which can name accounts and trace ids, is available in `ErrorDescription`; `StatusCode` and `ErrorCode` are properties as well.
 
 ## Project Structure
 
@@ -282,10 +294,13 @@ Source/
     MSGraph.OAuth2.PKCE.Random.Windows.pas -Random bytes from BCryptGenRandom
     MSGraph.OAuth2.PKCE.Random.Posix.pas  -Random bytes from /dev/urandom
     MSGraph.OAuth2.Client.pas             -OAuth2 flow: auth URL, token exchange, refresh
+    MSGraph.OAuth2.Exceptions.pas         -EOAuth2TokenRequestException with status, error code and description
     MSGraph.OAuth2.TokenStore.pas         -Thread-safe in-memory token + PKCE storage
   Graph/
     MSGraph.Graph.Http.pas                -Graph API HTTP client with error handling
     MSGraph.Graph.Http.Redaction.pas      -Masks sensitive query parameters before logging a URL
+    MSGraph.Graph.Http.ErrorSummary.pas   -Status, error code and request id of a failed response, for the log
+    MSGraph.Graph.Path.pas                -Percent-encodes an id into one path segment
     MSGraph.Graph.JsonHelper.pas          -JSON parsing utilities (TGraphJson)
     MSGraph.Graph.Mail.Types.pas          -Mail record types (TMailMessage, TMailFolder, etc.)
     MSGraph.Graph.Mail.Interfaces.pas     -IMailClient and IAttachmentUploader interfaces
@@ -309,7 +324,10 @@ Source/
 Examples/
     Microsoft365Demo.dpr                  -Console demo with interactive menu
     Microsoft365Demo.App.pas              -Demo application logic
-    Microsoft365Demo.CallbackServer.pas   -Indy HTTP server for OAuth callback
+    Microsoft365Demo.CallbackServer.pas   -Indy HTTP server for OAuth callback, on the loopback address
+    Microsoft365Demo.CallbackQuery.pas    -Parameters of the OAuth redirect and the state check
+    Microsoft365Demo.CallbackPage.pas     -HTML pages the callback server answers with
+    Microsoft365Demo.AttachmentFile.pas   -Saves an attachment under a plain file name in one folder
 ```
 
 ## API Reference
@@ -323,15 +341,17 @@ All library exceptions inherit from `EMSGraphException`:
 | `EMSGraphException` | `Exception` | Base exception for all Microsoft365-4D errors |
 | `EOAuth2Exception` | `EMSGraphException` | Token exchange failures, invalid responses |
 | `EOAuth2RandomException` | `EOAuth2Exception` | The system random source is unavailable while generating a PKCE session |
+| `EOAuth2TokenRequestException` | `EOAuth2Exception` | The token endpoint answered with an error; carries `StatusCode`, `ErrorCode` and `ErrorDescription` |
 | `EGraphApiException` | `EMSGraphException` | Anything that stops a Graph call from succeeding: an HTTP error, a missing access token, an interrupted upload, or a request the library refuses to send |
 | `ETokenStoreException` | `EMSGraphException` | Missing tokens, expired PKCE sessions |
 | `EInvalidMailHeaderException` | `EGraphApiException` | Invalid custom mail header supplied by the caller |
 | `EInvalidAttachmentException` | `EGraphApiException` | Attachment that is empty or larger than the supported maximum |
 | `EInvalidRecipientException` | `EGraphApiException` | A forward without recipients |
+| `EInvalidGraphIdException` | `EGraphApiException` | An id or mailbox address that is empty, `.` or `..` |
 | `EGraphDriveError` | `EGraphApiException` | Any drive-client failure, with `StatusCode` and Graph's `ErrorCode`; subclasses per failure (`...AuthenticationError`, `...NotFoundError`, `...ConflictError`, `...PreconditionFailedError`, `...ResyncRequiredError`, `...RateLimitError`, `...ServerError`, `...NetworkError`, `...MappingError`, `...ValidationError`) |
 | `EDeltaLinkExpiredException` | `EGraphApiException` | An expired delta link, so a full resynchronisation is needed |
 
-The three validation exceptions sit under `EGraphApiException` on purpose: they report a Graph call that will not succeed, in the same way as a rejected access token does. A caller that handles `EGraphApiException` therefore catches every reason a mail operation can fail, and can still catch the specific class when it wants to tell the cases apart.
+The validation exceptions sit under `EGraphApiException` on purpose: they report a Graph call that will not succeed, in the same way as a rejected access token does. A caller that handles `EGraphApiException` therefore catches every reason a mail operation can fail, and can still catch the specific class when it wants to tell the cases apart.
 
 ### TMailClient
 
@@ -422,13 +442,15 @@ All parameters can also be provided interactively when omitted. Available option
 | `--redirect-uri` | OAuth2 redirect URI | `http://localhost:8080/oauth/callback` |
 | `--port` | Local callback server port | `8080` |
 
+The callback server listens on `127.0.0.1` only and accepts the one redirect that carries the `state` of the running sign-in. Any other request gets an error status and the demo keeps waiting.
+
 ### Demo Menu
 
 The demo provides an interactive menu with the following options:
 
 1. Authenticate (opens browser for Microsoft login)
 2. List messages
-3. Read message by ID
+3. Read message by ID (saves its attachments in `Microsoft365Demo` under your Downloads folder, without overwriting existing files)
 4. Send email (create draft + send)
 5. List mail folders
 6. List calendar events

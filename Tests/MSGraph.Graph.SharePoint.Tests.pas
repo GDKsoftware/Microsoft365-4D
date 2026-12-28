@@ -33,12 +33,27 @@ type
     procedure ListDriveItems_SelectsDownloadUrl;
     [Test]
     procedure SearchDriveItems_SelectsDownloadUrl;
+    [Test]
+    procedure GetDriveItemContent_IdsWithSlash_KeepEachIdInOneSegment;
+    [Test]
+    procedure ListDriveItems_FolderIdWithSlash_KeepsIdInOneSegment;
+    [Test]
+    procedure GetSitePageContent_PageIdWithSlash_KeepsIdInOneSegment;
+    [Test]
+    [TestCase('Current', '.')]
+    [TestCase('Parent', '..')]
+    procedure GetSite_DotSiteId_RaisesWithoutRequest(const SiteId: string);
+    [Test]
+    [TestCase('Current', '.')]
+    [TestCase('Parent', '..')]
+    procedure GetDriveItemContent_DotItemId_RaisesWithoutRequest(const ItemId: string);
   end;
 
 implementation
 
 uses
   System.SysUtils,
+  MSGraph.Graph.Path,
   MSGraph.Graph.SharePoint;
 
 const
@@ -54,6 +69,13 @@ const
   DriveItemListJson = '{"value":[' + DriveItemJson + ']}';
   EmptyListJson = '{"value":[]}';
   SelectNotRequestingDownloadUrlFormat = '$select must request the download URL: %s';
+  IdWithSlash = 'AAA/BBB';
+  SitesUrl = 'https://graph.microsoft.com/v1.0/sites';
+  DriveItemUrlWithEncodedSlashes = SitesUrl + '/AAA%2FBBB/drive/items/AAA%2FBBB?';
+  ChildrenUrlWithEncodedSlash = SitesUrl + '/root/drive/items/AAA%2FBBB/children?';
+  SitePageUrlWithEncodedSlash = SitesUrl + '/root/pages/AAA%2FBBB/microsoft.graph.sitePage?';
+  RootSite = 'root';
+  NoRequests = 0;
 
 procedure TSharePointClientTests.Setup;
 begin
@@ -113,6 +135,57 @@ begin
   FSharePointClient.ListDriveItems(SiteId, FolderId);
 
   AssertRequestSelectsDownloadUrl;
+end;
+
+procedure TSharePointClientTests.GetDriveItemContent_IdsWithSlash_KeepEachIdInOneSegment;
+begin
+  FFake.EnqueueResponse(200, DriveItemJson);
+
+  FSharePointClient.GetDriveItemContent(IdWithSlash, IdWithSlash);
+
+  Assert.StartsWith(DriveItemUrlWithEncodedSlashes, FFake.LastRequest.Url);
+end;
+
+procedure TSharePointClientTests.ListDriveItems_FolderIdWithSlash_KeepsIdInOneSegment;
+begin
+  FFake.EnqueueResponse(200, EmptyListJson);
+
+  FSharePointClient.ListDriveItems(RootSite, IdWithSlash);
+
+  Assert.StartsWith(ChildrenUrlWithEncodedSlash, FFake.LastRequest.Url);
+end;
+
+procedure TSharePointClientTests.GetSitePageContent_PageIdWithSlash_KeepsIdInOneSegment;
+begin
+  FFake.EnqueueResponse(200, '{}');
+
+  FSharePointClient.GetSitePageContent(RootSite, IdWithSlash);
+
+  Assert.StartsWith(SitePageUrlWithEncodedSlash, FFake.LastRequest.Url);
+end;
+
+procedure TSharePointClientTests.GetSite_DotSiteId_RaisesWithoutRequest(const SiteId: string);
+begin
+  Assert.WillRaise(
+    procedure
+    begin
+      FSharePointClient.GetSite(SiteId);
+    end,
+    EInvalidGraphIdException);
+
+  Assert.AreEqual(NoRequests, FFake.RequestCount);
+end;
+
+procedure TSharePointClientTests.GetDriveItemContent_DotItemId_RaisesWithoutRequest(const ItemId: string);
+begin
+  Assert.WillRaise(
+    procedure
+    begin
+      FSharePointClient.GetDriveItemContent(SiteId, ItemId);
+    end,
+    EInvalidGraphIdException);
+
+  Assert.AreEqual(NoRequests, FFake.RequestCount);
 end;
 
 procedure TSharePointClientTests.SearchDriveItems_SelectsDownloadUrl;

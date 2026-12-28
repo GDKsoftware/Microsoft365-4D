@@ -20,6 +20,7 @@ type
       const JobTitle: string): TJSONObject;
 
     function EndpointContacts: string;
+    function ContactEndpoint(const ContactId: string): string;
 
     class function ParseAddress(const AddressObj: TJSONObject): TPostalAddress; static;
     class function ParseContact(const ContactObj: TJSONObject): TContact; static;
@@ -48,6 +49,7 @@ uses
   System.SysUtils,
   System.NetEncoding,
   System.Generics.Collections,
+  MSGraph.Graph.Path,
   MSGraph.Graph.JsonHelper;
 
 constructor TContactsClient.Create(const AccessToken: string; const LogProc: TLogProc);
@@ -74,6 +76,11 @@ end;
 function TContactsClient.EndpointContacts: string;
 begin
   Result := FGraphClient.GetUserPrefix + '/contacts';
+end;
+
+function TContactsClient.ContactEndpoint(const ContactId: string): string;
+begin
+  Result := TGraphPath.ItemEndpoint(EndpointContacts, ContactId);
 end;
 
 function TContactsClient.BuildContactBody(const GivenName: string; const Surname: string;
@@ -208,7 +215,8 @@ end;
 
 function TContactsClient.GetContact(const ContactId: string): TContact;
 begin
-  var Response := FGraphClient.Get(EndpointContacts + '/' + ContactId,
+  const Endpoint = ContactEndpoint(ContactId);
+  var Response := FGraphClient.Get(Endpoint,
     '$select=id,givenName,surname,displayName,emailAddresses,businessPhones,mobilePhone,homePhones,companyName,jobTitle,department,officeLocation,businessAddress,homeAddress,birthday,personalNotes');
   try
     if TGraphJson.HasError(Response) then
@@ -244,9 +252,10 @@ function TContactsClient.UpdateContact(const ContactId: string; const GivenName:
   const Surname: string; const Email: string; const Phone: string;
   const Company: string; const JobTitle: string): TCreateContactResult;
 begin
+  const Endpoint = ContactEndpoint(ContactId);
   var ContactObj := BuildContactBody(GivenName, Surname, Email, Phone, Company, JobTitle);
   try
-    var Response := FGraphClient.Patch(EndpointContacts + '/' + ContactId, ContactObj.ToJSON);
+    var Response := FGraphClient.Patch(Endpoint, ContactObj.ToJSON);
     try
       if TGraphJson.HasError(Response) then
         raise EGraphApiException.Create(TGraphJson.GetErrorMessage(Response));
@@ -262,7 +271,8 @@ end;
 
 function TContactsClient.DeleteContact(const ContactId: string): Boolean;
 begin
-  var Response := FGraphClient.Delete(EndpointContacts + '/' + ContactId);
+  const Endpoint = ContactEndpoint(ContactId);
+  var Response := FGraphClient.Delete(Endpoint);
   try
     Result := not TGraphJson.HasError(Response);
   finally

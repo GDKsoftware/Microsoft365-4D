@@ -28,6 +28,7 @@ type
       const BccRecipients: TArray<string>; const IsHtml: Boolean;
       const Headers: TArray<TMailHeader>): TJSONObject;
     function MessageEndpoint(const MessageId: string): string;
+    function FolderEndpoint(const FolderId: string): string;
     function AttachmentEndpoint(const MessageId: string; const AttachmentId: string): string;
     function FetchAttachment(const Endpoint: string): TMailAttachment;
     class procedure GuardDownloadableAttachment(const Attachment: TMailAttachment); static;
@@ -99,7 +100,7 @@ type
       CreateReplyEndpointFormat = '%s/createReply';
       CreateReplyAllEndpointFormat = '%s/createReplyAll';
       ForwardNeedsRecipient = 'A forward needs at least one recipient';
-      AttachmentEndpointFormat = '%s/attachments/%s';
+      AttachmentsEndpointFormat = '%s/attachments';
       RawValueEndpointFormat = '%s/$value';
       ODataTypeKey = '@odata.type';
       MimeMessageContentType = 'message/rfc822';
@@ -172,6 +173,7 @@ uses
   System.NetEncoding,
   System.TypInfo,
   MSGraph.Graph.JsonHelper,
+  MSGraph.Graph.Path,
   MSGraph.Graph.Mail.Attachments;
 
 constructor TMailClient.Create(const AccessToken: string; const LogProc: TLogProc);
@@ -371,7 +373,12 @@ end;
 
 function TMailClient.MessageEndpoint(const MessageId: string): string;
 begin
-  Result := EndpointMessages + '/' + TNetEncoding.URL.Encode(MessageId);
+  Result := TGraphPath.ItemEndpoint(EndpointMessages, MessageId);
+end;
+
+function TMailClient.FolderEndpoint(const FolderId: string): string;
+begin
+  Result := TGraphPath.ItemEndpoint(EndpointMailFolders, FolderId);
 end;
 
 class function TMailClient.ParseEmailAddress(const Obj: TJSONObject): TEmailAddress;
@@ -527,7 +534,7 @@ begin
   var Endpoint: string;
   const HasFolderId = not FolderId.IsEmpty;
   if HasFolderId then
-    Endpoint := EndpointMailFolders + '/' + TNetEncoding.URL.Encode(FolderId) + '/messages'
+    Endpoint := FolderEndpoint(FolderId) + '/messages'
   else if FGraphClient.IsSharedMailbox then
     Endpoint := EndpointMailFolders + '/Inbox/messages'
   else
@@ -633,10 +640,10 @@ end;
 
 function TMailClient.AttachmentEndpoint(const MessageId: string; const AttachmentId: string): string;
 begin
-  const MessagePath         = MessageEndpoint(MessageId);
-  const EncodedAttachmentId = TNetEncoding.URL.Encode(AttachmentId);
+  const MessagePath     = MessageEndpoint(MessageId);
+  const AttachmentsPath = Format(AttachmentsEndpointFormat, [MessagePath]);
 
-  Result := Format(AttachmentEndpointFormat, [MessagePath, EncodedAttachmentId]);
+  Result := TGraphPath.ItemEndpoint(AttachmentsPath, AttachmentId);
 end;
 
 function TMailClient.FetchAttachment(const Endpoint: string): TMailAttachment;
@@ -1079,7 +1086,7 @@ begin
   SetLength(Folders, 0);
   for var FolderName in WellKnownFolderNames do
   begin
-    var Response := FGraphClient.Get(EndpointMailFolders + '/' + FolderName, SelectFields);
+    var Response := FGraphClient.Get(FolderEndpoint(FolderName), SelectFields);
     try
       if TGraphJson.HasError(Response) then
         Continue;
@@ -1106,7 +1113,7 @@ begin
   if ParentFolderId.IsEmpty then
     Endpoint := EndpointMailFolders
   else
-    Endpoint := EndpointMailFolders + '/' + ParentFolderId + '/childFolders';
+    Endpoint := FolderEndpoint(ParentFolderId) + '/childFolders';
 
   var Response := FGraphClient.Get(Endpoint,
     '$select=id,displayName,parentFolderId,childFolderCount,totalItemCount,unreadItemCount&$top=100');
@@ -1133,7 +1140,7 @@ begin
 
   var Endpoint: string;
   if not FolderId.IsEmpty then
-    Endpoint := EndpointMailFolders + '/' + TNetEncoding.URL.Encode(FolderId) + '/messages'
+    Endpoint := FolderEndpoint(FolderId) + '/messages'
   else
     Endpoint := EndpointMessages;
 
@@ -1237,7 +1244,7 @@ begin
   const IsInitialSync = DeltaLink.IsEmpty;
   if IsInitialSync then
   begin
-    var Endpoint := EndpointMailFolders + '/' + TNetEncoding.URL.Encode(FolderId) + '/messages/delta';
+    var Endpoint := FolderEndpoint(FolderId) + '/messages/delta';
     Response := FGraphClient.Get(Endpoint, '$select=' + SelectFields);
   end
   else
