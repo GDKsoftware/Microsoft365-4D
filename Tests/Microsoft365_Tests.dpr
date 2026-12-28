@@ -17,6 +17,8 @@ uses
   MSGraph.Graph.Http.Tests in 'MSGraph.Graph.Http.Tests.pas',
   MSGraph.Graph.Http.Redaction.Tests in 'MSGraph.Graph.Http.Redaction.Tests.pas',
   MSGraph.Graph.Http.ErrorSummary.Tests in 'MSGraph.Graph.Http.ErrorSummary.Tests.pas',
+  MSGraph.Graph.Http.Redirect.Tests in 'MSGraph.Graph.Http.Redirect.Tests.pas',
+  MSGraph.Graph.Http.Redirect.Follower.Tests in 'MSGraph.Graph.Http.Redirect.Follower.Tests.pas',
   MSGraph.Graph.Path.Tests in 'MSGraph.Graph.Path.Tests.pas',
   MSGraph.Graph.Contacts.Tests in 'MSGraph.Graph.Contacts.Tests.pas',
   MSGraph.Graph.Mail.Tests in 'MSGraph.Graph.Mail.Tests.pas',

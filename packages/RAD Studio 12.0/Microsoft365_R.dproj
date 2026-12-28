@@ -136,6 +136,8 @@
         <DCCReference Include="..\..\Source\Graph\MSGraph.Graph.Drive.pas"/>
         <DCCReference Include="..\..\Source\Graph\MSGraph.Graph.Http.Interfaces.pas"/>
         <DCCReference Include="..\..\Source\Graph\MSGraph.Graph.Http.Types.pas"/>
+        <DCCReference Include="..\..\Source\Graph\MSGraph.Graph.Http.Redirect.pas"/>
+        <DCCReference Include="..\..\Source\Graph\MSGraph.Graph.Http.Redirect.Follower.pas"/>
         <DCCReference Include="..\..\Source\Graph\MSGraph.Graph.Http.Transport.pas"/>
         <DCCReference Include="..\..\Source\Graph\MSGraph.Graph.Http.Redaction.pas"/>
         <DCCReference Include="..\..\Source\Graph\MSGraph.Graph.Http.ErrorSummary.pas"/>
