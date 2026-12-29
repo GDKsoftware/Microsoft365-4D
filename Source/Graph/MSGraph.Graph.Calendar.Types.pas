@@ -2,7 +2,12 @@ unit MSGraph.Graph.Calendar.Types;
 
 interface
 
+uses
+  MSGraph.OAuth2.Types;
+
 type
+  EEventSearchLimitException = class(EGraphApiException);
+
   {$SCOPEDENUMS ON}
   TEventSensitivity = (Normal, Personal, Private, Confidential);
   {$SCOPEDENUMS OFF}
@@ -25,6 +30,7 @@ type
     EndDateTime: string;
     Location: string;
     Organizer: string;
+    OrganizerEmail: string;
     Attendees: TArray<TAttendee>;
     IsAllDay: Boolean;
     IsCancelled: Boolean;
@@ -35,6 +41,12 @@ type
     Sensitivity: TEventSensitivity;
     IsOnlineMeeting: Boolean;
     OnlineMeetingUrl: string;
+  end;
+
+  TSearchEventsResult = record
+    Events: TArray<TCalendarEvent>;
+    // True when the search stopped at its page limit while Graph still had pages to read.
+    HasMore: Boolean;
   end;
 
   TScheduleItemEntry = record
