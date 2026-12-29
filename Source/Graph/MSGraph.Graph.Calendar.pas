@@ -35,6 +35,7 @@ type
       TeamsProvider = 'teamsForBusiness';
       NoEventChanges = 'The event changes are empty: set at least one field';
       EventActionEndpointFormat = '%s/%s';
+      SearchLimitReached = 'The event search stopped after %d pages while Graph has more: search a shorter period';
 
     function DateTimeToISO8601(const Value: TDateTime): string;
     function DateTimeTimeZone(const Value: TDateTime; const TimeZone: string): TJSONObject;
@@ -71,6 +72,10 @@ type
       out NextLink: string): TArray<TCalendarEvent>;
     function FetchCalendarPageFromUrl(const FullUrl: string; const PreferTokens: TArray<string>;
       out NextLink: string): TArray<TCalendarEvent>;
+
+    function SearchQueryParams(const StartDateTime: TDateTime; const EndDateTime: TDateTime): string;
+    class function SearchPreferTokens(const Timezone: string; const BodyAsText: Boolean): TArray<string>; static;
+    class function SelectMatches(const Page: TArray<TCalendarEvent>; const QueryLower: string): TArray<TCalendarEvent>; static;
   public
     constructor Create(const AccessToken: string; const LogProc: TLogProc = nil); overload;
     constructor Create(const GraphClient: TGraphHttpClient; const OwnsClient: Boolean = False); overload;
@@ -81,6 +86,12 @@ type
     function SearchEvents(const Query: string;
       const StartDateTime: TDateTime; const EndDateTime: TDateTime;
       const Timezone: string = ''; const BodyAsText: Boolean = True): TArray<TCalendarEvent>;
+    function SearchEventPages(const Query: string;
+                              const StartDateTime: TDateTime;
+                              const EndDateTime: TDateTime;
+                              const MaxPages: Integer;
+                              const Timezone: string;
+                              const BodyAsText: Boolean): TSearchEventsResult;
     function GetEvent(const EventId: string): TCalendarEvent;
     function CreateEvent(const Subject: string; const StartDateTime: TDateTime;
       const EndDateTime: TDateTime; const Location: string; const Body: string;
@@ -326,7 +337,10 @@ begin
   begin
     var EmailAddr := TGraphJson.GetObject(OrganizerObj, 'emailAddress');
     if Assigned(EmailAddr) then
-      Result.Organizer := TGraphJson.GetString(EmailAddr, 'name');
+    begin
+      Result.Organizer      := TGraphJson.GetString(EmailAddr, 'name');
+      Result.OrganizerEmail := TGraphJson.GetString(EmailAddr, 'address');
+    end;
   end;
 
   var BodyObj := TGraphJson.GetObject(EventObj, 'body');
@@ -506,55 +520,98 @@ end;
 function TCalendarClient.SearchEvents(const Query: string;
   const StartDateTime: TDateTime; const EndDateTime: TDateTime;
   const Timezone: string; const BodyAsText: Boolean): TArray<TCalendarEvent>;
-const
-  GraphMaxPageSize = 1000;
 begin
-  Result := nil;
+  const Found = SearchEventPages(Query, StartDateTime, EndDateTime, DefaultMaxEventSearchPages, Timezone, BodyAsText);
+  if Found.HasMore then
+    raise EEventSearchLimitException.CreateFmt(SearchLimitReached, [DefaultMaxEventSearchPages]);
+
+  Result := Found.Events;
+end;
+
+function TCalendarClient.SearchEventPages(const Query: string;
+                                          const StartDateTime: TDateTime;
+                                          const EndDateTime: TDateTime;
+                                          const MaxPages: Integer;
+                                          const Timezone: string;
+                                          const BodyAsText: Boolean): TSearchEventsResult;
+begin
+  Result := Default(TSearchEventsResult);
   if Query.Trim.IsEmpty then
     Exit;
 
-  var StartISO := DateTimeToISO8601(StartDateTime);
-  var EndISO := DateTimeToISO8601(EndDateTime);
+  var PageLimit := MaxPages;
+  const UsesDefaultLimit = (MaxPages < 1);
+  if UsesDefaultLimit then
+    PageLimit := DefaultMaxEventSearchPages;
 
-  var QueryParams := Format(
-    'startDateTime=%s&endDateTime=%s&$top=%d&$orderby=start/dateTime&$select=id,subject,start,end,location,organizer,attendees,isAllDay,isCancelled,webLink,body,bodyPreview,sensitivity,isOnlineMeeting,onlineMeeting',
-    [TNetEncoding.URL.Encode(StartISO), TNetEncoding.URL.Encode(EndISO), GraphMaxPageSize]);
+  const QueryParams  = SearchQueryParams(StartDateTime, EndDateTime);
+  const PreferTokens = SearchPreferTokens(Timezone, BodyAsText);
+  const QueryLower   = Query.ToLower;
 
-  var PreferTokens := TList<string>.Create;
+  const Matches = TList<TCalendarEvent>.Create;
   try
-    if not Timezone.Trim.IsEmpty then
-      PreferTokens.Add('outlook.timezone="' + Timezone + '"');
-    if BodyAsText then
-      PreferTokens.Add('outlook.body-content-type="text"');
+    var NextLink    := '';
+    var Page        := FetchCalendarPage(QueryParams, PreferTokens, NextLink);
+    var PagesRead   := 1;
+    var PageMatches := SelectMatches(Page, QueryLower);
+    Matches.AddRange(PageMatches);
 
-    const PreferArray = PreferTokens.ToArray;
-    const QueryLower = Query.ToLower;
-    var Matches := TList<TCalendarEvent>.Create;
-    try
-      var NextLink := '';
-      var Page := FetchCalendarPage(QueryParams, PreferArray, NextLink);
-      while True do
-      begin
-        for var Event in Page do
-        begin
-          const SubjectHit = Event.Subject.ToLower.Contains(QueryLower);
-          const BodyHit = Event.Body.ToLower.Contains(QueryLower);
-          if SubjectHit or BodyHit then
-            Matches.Add(Event);
-        end;
+    while (not NextLink.IsEmpty) and (PagesRead < PageLimit) do
+    begin
+      // A copy: FetchCalendarPageFromUrl resets NextLink, its out parameter, before it requests the URL.
+      const PageUrl = NextLink;
+      Page := FetchCalendarPageFromUrl(PageUrl, PreferTokens, NextLink);
+      Inc(PagesRead);
 
-        if NextLink.IsEmpty then
-          Break;
-
-        Page := FetchCalendarPageFromUrl(NextLink, PreferArray, NextLink);
-      end;
-
-      Result := Matches.ToArray;
-    finally
-      Matches.Free;
+      PageMatches := SelectMatches(Page, QueryLower);
+      Matches.AddRange(PageMatches);
     end;
+
+    Result.Events  := Matches.ToArray;
+    Result.HasMore := not NextLink.IsEmpty;
   finally
-    PreferTokens.Free;
+    Matches.Free;
+  end;
+end;
+
+function TCalendarClient.SearchQueryParams(const StartDateTime: TDateTime; const EndDateTime: TDateTime): string;
+const
+  GraphMaxPageSize = 1000;
+begin
+  const StartISO     = DateTimeToISO8601(StartDateTime);
+  const EndISO       = DateTimeToISO8601(EndDateTime);
+  const EncodedStart = TNetEncoding.URL.Encode(StartISO);
+  const EncodedEnd   = TNetEncoding.URL.Encode(EndISO);
+
+  Result := Format(
+    'startDateTime=%s&endDateTime=%s&$top=%d&$orderby=start/dateTime&$select=id,subject,start,end,location,organizer,attendees,isAllDay,isCancelled,webLink,body,bodyPreview,sensitivity,isOnlineMeeting,onlineMeeting',
+    [EncodedStart, EncodedEnd, GraphMaxPageSize]);
+end;
+
+class function TCalendarClient.SearchPreferTokens(const Timezone: string; const BodyAsText: Boolean): TArray<string>;
+begin
+  Result := nil;
+
+  const TimezoneToken = Format('outlook.timezone="%s"', [Timezone]);
+  if not Timezone.Trim.IsEmpty then
+    Result := Result + [TimezoneToken];
+
+  if BodyAsText then
+    Result := Result + ['outlook.body-content-type="text"'];
+end;
+
+class function TCalendarClient.SelectMatches(const Page: TArray<TCalendarEvent>; const QueryLower: string): TArray<TCalendarEvent>;
+begin
+  Result := nil;
+
+  for var Event in Page do
+  begin
+    const SubjectLower = Event.Subject.ToLower;
+    const BodyLower    = Event.Body.ToLower;
+    const IsMatch      = (SubjectLower.Contains(QueryLower) or
+                          BodyLower.Contains(QueryLower));
+    if IsMatch then
+      Result := Result + [Event];
   end;
 end;
 

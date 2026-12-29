@@ -7,15 +7,28 @@ uses
 
 const
   DefaultCalendarTimeZone = 'Europe/Amsterdam';
+  DefaultMaxEventSearchPages = 50;
 
 type
   ICalendarClient = interface
     ['{C3D4E5F6-A7B8-4C5D-0E1F-2A3B4C5D6E7F}']
     function ListEvents(const StartDateTime: TDateTime; const EndDateTime: TDateTime;
       const Top: Integer = 50; const Timezone: string = ''): TArray<TCalendarEvent>;
+
+    // Reads at most DefaultMaxEventSearchPages pages of the calendar view and raises
+    // EEventSearchLimitException when Graph has more pages than that.
     function SearchEvents(const Query: string;
       const StartDateTime: TDateTime; const EndDateTime: TDateTime;
       const Timezone: string = ''; const BodyAsText: Boolean = True): TArray<TCalendarEvent>;
+    // Reads at most MaxPages pages of the calendar view; a value below 1 means DefaultMaxEventSearchPages.
+    // Returns the matches of the pages read, with HasMore set when Graph has more pages.
+    function SearchEventPages(const Query: string;
+                              const StartDateTime: TDateTime;
+                              const EndDateTime: TDateTime;
+                              const MaxPages: Integer;
+                              const Timezone: string;
+                              const BodyAsText: Boolean): TSearchEventsResult;
+
     function GetEvent(const EventId: string): TCalendarEvent;
     function CreateEvent(const Subject: string; const StartDateTime: TDateTime;
       const EndDateTime: TDateTime; const Location: string; const Body: string;

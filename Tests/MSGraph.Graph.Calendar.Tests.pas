@@ -47,6 +47,11 @@ type
     function PostedEventJson: TJSONObject;
     procedure AssertSensitivityOmitted(const Body: TJSONObject);
     procedure UseDottedTimeLocale;
+    procedure EnqueuePage(const Subject: string; const NextLink: string);
+    procedure EnqueuePagesLinkedToSamePage(const Count: Integer);
+    function SearchPages(const MaxPages: Integer): TSearchEventsResult;
+    function GetEventFromResponse(const EventResponse: string): TCalendarEvent;
+    function GetEventWithOrganizerAddress(const Address: string): TCalendarEvent;
   public
     [Setup]
     procedure Setup;
@@ -95,6 +100,40 @@ type
     procedure CreateEvent_DottedTimeLocale_PostsColonSeparatedTime;
     [Test]
     procedure ListEvents_DottedTimeLocale_QueriesColonSeparatedTime;
+
+    [Test]
+    procedure SearchEvents_SinglePage_ReturnsMatchingEvents;
+    [Test]
+    procedure SearchEvents_SecondPage_RequestsTheNextLink;
+    [Test]
+    procedure SearchEvents_MorePagesThanTheDefaultLimit_RaisesAtTheLimit;
+    [Test]
+    procedure SearchEventPages_EmptyQuery_SendsNoRequest;
+    [Test]
+    procedure SearchEventPages_FewerPagesThanTheLimit_ReadsEveryPage;
+    [Test]
+    procedure SearchEventPages_AsManyPagesAsTheLimit_ReadsEveryPage;
+    [Test]
+    procedure SearchEventPages_MorePagesThanTheLimit_StopsAtTheLimit;
+    [Test]
+    procedure SearchEventPages_NextLinkToTheSamePage_StopsAtTheLimit;
+    [Test]
+    [TestCase('Zero', '0')]
+    [TestCase('Negative', '-1')]
+    procedure SearchEventPages_LimitBelowOne_UsesTheDefaultLimit(const MaxPages: Integer);
+
+    [Test]
+    procedure GetEvent_OrganizerWithAddress_ParsesNameAndAddress;
+    [Test]
+    procedure GetEvent_OrganizerAddressInAnotherForm_ReturnsItAsGraphSentIt;
+    [Test]
+    procedure GetEvent_OrganizerWithEmptyAddress_LeavesAddressEmpty;
+    [Test]
+    procedure GetEvent_OrganizerWithoutAddress_LeavesAddressEmpty;
+    [Test]
+    procedure GetEvent_OrganizerAddressThatIsNoText_LeavesAddressEmpty;
+    [Test]
+    procedure GetEvent_WithoutOrganizer_LeavesAddressEmpty;
 
     [Test]
     [TestCase('Slash', 'AAA/cancel,AAA%2Fcancel')]
@@ -175,6 +214,31 @@ const
   EventUrlWithEncodedSlash = EventsUrl + '/AAA%2FBBB';
   NoEventId = '';
   DeleteMethod = 'DELETE';
+  SearchQuery = 'review';
+  NoQuery = '';
+  MatchingSubject = EventSubject;
+  OtherSubject = 'Lunch';
+  NoNextLink = '';
+  NoTimezone = '';
+  BodyAsText = True;
+  NextPageUrl = 'https://graph.microsoft.com/v1.0/me/calendarView?$skip=1000';
+  LastPageJsonFormat = '{"value":[{"id":"AAMkEvent","subject":"%s"}]}';
+  LinkedPageJsonFormat = '{"value":[{"id":"AAMkEvent","subject":"%s"}],"@odata.nextLink":"%s"}';
+  OnePage = 1;
+  TwoPages = 2;
+  ThreePages = 3;
+  SecondRequest = 1;
+  OneMatch = 1;
+  TwoMatches = 2;
+  OrganizerName = 'Jane Doe';
+  OrganizerAddress = 'jane.doe@example.com';
+  DirectoryStyleAddress = '/O=EXAMPLE/OU=RECIPIENTS/CN=JANE';
+  NoAddress = '';
+  OrganizerStart = '{"id":"AAMkEvent","organizer":{"emailAddress":{"name":"' + OrganizerName + '"';
+  OrganizerEnd = '}}}';
+  OrganizerResponseFormat = OrganizerStart + ',"address":"%s"' + OrganizerEnd;
+  OrganizerWithoutAddressResponse = OrganizerStart + OrganizerEnd;
+  OrganizerWithNumericAddressResponse = OrganizerStart + ',"address":42' + OrganizerEnd;
 
 procedure TEventSensitivityTests.FromGraphValue_KnownValue_RoundTripsThroughGraphValue(const Value: string);
 begin
@@ -473,6 +537,197 @@ begin
   const RequestedUrl = Requested.Url;
   const QueriesPeriod = RequestedUrl.Contains(EventPeriodQuery);
   Assert.IsTrue(QueriesPeriod, Format('the calendar view must query the period in ISO 8601: %s', [RequestedUrl]));
+end;
+
+procedure TCalendarClientTests.SearchEvents_SinglePage_ReturnsMatchingEvents;
+begin
+  EnqueuePage(MatchingSubject, NoNextLink);
+
+  const Events = FCalendarClient.SearchEvents(SearchQuery, FEventStart, FEventEnd);
+
+  const EventCount: Integer = Length(Events);
+  Assert.AreEqual(OneMatch, EventCount);
+  Assert.AreEqual(MatchingSubject, Events[0].Subject);
+  Assert.AreEqual(OnePage, FFake.RequestCount);
+end;
+
+procedure TCalendarClientTests.SearchEvents_SecondPage_RequestsTheNextLink;
+begin
+  EnqueuePage(MatchingSubject, NextPageUrl);
+  EnqueuePage(MatchingSubject, NoNextLink);
+
+  const Events = FCalendarClient.SearchEvents(SearchQuery, FEventStart, FEventEnd);
+
+  const SecondPageRequest = FFake.RequestAt(SecondRequest);
+  const EventCount: Integer = Length(Events);
+  Assert.AreEqual(NextPageUrl, SecondPageRequest.Url);
+  Assert.AreEqual(TwoMatches, EventCount);
+end;
+
+procedure TCalendarClientTests.SearchEvents_MorePagesThanTheDefaultLimit_RaisesAtTheLimit;
+begin
+  EnqueuePagesLinkedToSamePage(DefaultMaxEventSearchPages + 1);
+
+  Assert.WillRaise(
+    procedure
+    begin
+      FCalendarClient.SearchEvents(SearchQuery, FEventStart, FEventEnd);
+    end,
+    EEventSearchLimitException);
+
+  Assert.AreEqual(DefaultMaxEventSearchPages, FFake.RequestCount, 'the search must stop at the default page limit');
+end;
+
+procedure TCalendarClientTests.SearchEventPages_EmptyQuery_SendsNoRequest;
+begin
+  const Found = FCalendarClient.SearchEventPages(NoQuery, FEventStart, FEventEnd, TwoPages, NoTimezone, BodyAsText);
+
+  Assert.AreEqual(NoRequests, FFake.RequestCount);
+  Assert.IsFalse(Found.HasMore);
+end;
+
+procedure TCalendarClientTests.SearchEventPages_FewerPagesThanTheLimit_ReadsEveryPage;
+begin
+  EnqueuePage(MatchingSubject, NextPageUrl);
+  EnqueuePage(OtherSubject, NoNextLink);
+
+  const Found = SearchPages(ThreePages);
+
+  const EventCount: Integer = Length(Found.Events);
+  Assert.AreEqual(TwoPages, FFake.RequestCount);
+  Assert.AreEqual(OneMatch, EventCount);
+  Assert.IsFalse(Found.HasMore, 'a search that read the last page has no more pages');
+end;
+
+procedure TCalendarClientTests.SearchEventPages_AsManyPagesAsTheLimit_ReadsEveryPage;
+begin
+  EnqueuePage(MatchingSubject, NextPageUrl);
+  EnqueuePage(MatchingSubject, NoNextLink);
+
+  const Found = SearchPages(TwoPages);
+
+  const EventCount: Integer = Length(Found.Events);
+  Assert.AreEqual(TwoPages, FFake.RequestCount);
+  Assert.AreEqual(TwoMatches, EventCount);
+  Assert.IsFalse(Found.HasMore, 'a search that read the last page has no more pages');
+end;
+
+procedure TCalendarClientTests.SearchEventPages_MorePagesThanTheLimit_StopsAtTheLimit;
+begin
+  EnqueuePage(MatchingSubject, NextPageUrl);
+  EnqueuePage(MatchingSubject, NextPageUrl);
+  EnqueuePage(MatchingSubject, NoNextLink);
+
+  const Found = SearchPages(TwoPages);
+
+  const EventCount: Integer = Length(Found.Events);
+  Assert.AreEqual(TwoPages, FFake.RequestCount, 'the search must not request a page past the limit');
+  Assert.AreEqual(TwoMatches, EventCount);
+  Assert.IsTrue(Found.HasMore, 'a search that stopped at the limit must report more pages');
+end;
+
+procedure TCalendarClientTests.SearchEventPages_NextLinkToTheSamePage_StopsAtTheLimit;
+begin
+  EnqueuePagesLinkedToSamePage(ThreePages + 1);
+
+  const Found = SearchPages(ThreePages);
+
+  Assert.AreEqual(ThreePages, FFake.RequestCount);
+  Assert.IsTrue(Found.HasMore);
+end;
+
+procedure TCalendarClientTests.SearchEventPages_LimitBelowOne_UsesTheDefaultLimit(const MaxPages: Integer);
+begin
+  EnqueuePagesLinkedToSamePage(DefaultMaxEventSearchPages + 1);
+
+  const Found = SearchPages(MaxPages);
+
+  Assert.AreEqual(DefaultMaxEventSearchPages, FFake.RequestCount);
+  Assert.IsTrue(Found.HasMore);
+end;
+
+procedure TCalendarClientTests.GetEvent_OrganizerWithAddress_ParsesNameAndAddress;
+begin
+  const CalendarEvent = GetEventWithOrganizerAddress(OrganizerAddress);
+
+  Assert.AreEqual(OrganizerName, CalendarEvent.Organizer);
+  Assert.AreEqual(OrganizerAddress, CalendarEvent.OrganizerEmail);
+end;
+
+procedure TCalendarClientTests.GetEvent_OrganizerAddressInAnotherForm_ReturnsItAsGraphSentIt;
+begin
+  const CalendarEvent = GetEventWithOrganizerAddress(DirectoryStyleAddress);
+
+  Assert.AreEqual(DirectoryStyleAddress, CalendarEvent.OrganizerEmail);
+end;
+
+procedure TCalendarClientTests.GetEvent_OrganizerWithEmptyAddress_LeavesAddressEmpty;
+begin
+  const CalendarEvent = GetEventWithOrganizerAddress(NoAddress);
+
+  Assert.AreEqual(OrganizerName, CalendarEvent.Organizer);
+  Assert.IsEmpty(CalendarEvent.OrganizerEmail);
+end;
+
+procedure TCalendarClientTests.GetEvent_OrganizerWithoutAddress_LeavesAddressEmpty;
+begin
+  const CalendarEvent = GetEventFromResponse(OrganizerWithoutAddressResponse);
+
+  Assert.AreEqual(OrganizerName, CalendarEvent.Organizer);
+  Assert.IsEmpty(CalendarEvent.OrganizerEmail);
+end;
+
+procedure TCalendarClientTests.GetEvent_OrganizerAddressThatIsNoText_LeavesAddressEmpty;
+begin
+  const CalendarEvent = GetEventFromResponse(OrganizerWithNumericAddressResponse);
+
+  Assert.IsEmpty(CalendarEvent.OrganizerEmail);
+end;
+
+procedure TCalendarClientTests.GetEvent_WithoutOrganizer_LeavesAddressEmpty;
+begin
+  const CalendarEvent = GetEventFromResponse(PlainEventResponse);
+
+  Assert.IsEmpty(CalendarEvent.Organizer);
+  Assert.IsEmpty(CalendarEvent.OrganizerEmail);
+end;
+
+procedure TCalendarClientTests.EnqueuePage(const Subject: string; const NextLink: string);
+begin
+  var PageJson := Format(LastPageJsonFormat, [Subject]);
+
+  const HasNextPage = not NextLink.IsEmpty;
+  if HasNextPage then
+    PageJson := Format(LinkedPageJsonFormat, [Subject, NextLink]);
+
+  FFake.EnqueueResponse(200, PageJson);
+end;
+
+procedure TCalendarClientTests.EnqueuePagesLinkedToSamePage(const Count: Integer);
+begin
+  for var Page := 1 to Count do
+  begin
+    EnqueuePage(MatchingSubject, NextPageUrl);
+  end;
+end;
+
+function TCalendarClientTests.SearchPages(const MaxPages: Integer): TSearchEventsResult;
+begin
+  Result := FCalendarClient.SearchEventPages(SearchQuery, FEventStart, FEventEnd, MaxPages, NoTimezone, BodyAsText);
+end;
+
+function TCalendarClientTests.GetEventWithOrganizerAddress(const Address: string): TCalendarEvent;
+begin
+  const EventResponse = Format(OrganizerResponseFormat, [Address]);
+
+  Result := GetEventFromResponse(EventResponse);
+end;
+
+function TCalendarClientTests.GetEventFromResponse(const EventResponse: string): TCalendarEvent;
+begin
+  FFake.EnqueueResponse(200, EventResponse);
+
+  Result := FCalendarClient.GetEvent(EventId);
 end;
 
 function TCalendarClientTests.CreateEventJson(const Sensitivity: TEventSensitivity): TJSONObject;

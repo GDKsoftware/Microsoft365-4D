@@ -278,6 +278,8 @@ Every id a client puts in a Graph path fills exactly one path segment. Message, 
 
 `DeltaSyncMessages` and the paging of `SearchEvents` follow a delta link or next link only when it starts with the Graph base URL (`https://graph.microsoft.com/v1.0/`). `GetAbsoluteUrl` and `GetAbsoluteUrlWithHeaders` raise `EGraphApiException` for any other URL, so these calls send the access token to Microsoft Graph only.
 
+`SearchEvents` reads the calendar view page by page and filters on subject and body itself. It reads at most `DefaultMaxEventSearchPages` pages (50) and raises `EEventSearchLimitException` when Graph has more pages than that, so the result is either complete or an exception. `SearchEventPages` takes the page limit as an argument and returns a `TSearchEventsResult`: the matches of the pages it read in `Events`, and `HasMore` set when it stopped at the limit while Graph had more pages. A limit below 1 means the default.
+
 When Graph answers with an error, the log callback gets one `ERROR` line with the HTTP status, Graph's error code and the request id, for example `Graph API HTTP 404, code ErrorItemNotFound, request-id 0f6c...`. The response body is logged at `DEBUG` only. The exception text holds the status and Graph's own error message; a response without a Graph error object gives the status alone.
 
 The transport (`TNetHttpTransport`, used by every client including the drive client) follows redirects itself, up to five in a row; one more raises `EGraphApiException`. The `Authorization` header travels along only while the redirect stays on the scheme, host and port of the original request. A redirect to another host, such as the download address behind a `/content` call, is followed without that header. A redirect from `https` to `http` raises `EGraphApiException`. A `303`, and a `301` or `302` that answers a `POST`, continues as a `GET` without body.
@@ -352,6 +354,7 @@ All library exceptions inherit from `EMSGraphException`:
 | `EInvalidAttachmentException` | `EGraphApiException` | Attachment that is empty or larger than the supported maximum |
 | `EInvalidRecipientException` | `EGraphApiException` | A forward without recipients |
 | `EInvalidGraphIdException` | `EGraphApiException` | An id or mailbox address that is empty, `.` or `..` |
+| `EEventSearchLimitException` | `EGraphApiException` | An event search over more pages than the default page limit |
 | `EGraphDriveError` | `EGraphApiException` | Any drive-client failure, with `StatusCode` and Graph's `ErrorCode`; subclasses per failure (`...AuthenticationError`, `...NotFoundError`, `...ConflictError`, `...PreconditionFailedError`, `...ResyncRequiredError`, `...RateLimitError`, `...ServerError`, `...NetworkError`, `...MappingError`, `...ValidationError`) |
 | `EDeltaLinkExpiredException` | `EGraphApiException` | An expired delta link, so a full resynchronisation is needed |
 
@@ -386,7 +389,9 @@ The validation exceptions sit under `EGraphApiException` on purpose: they report
 | Method | Description |
 |--------|-------------|
 | `ListEvents(Start, End, Top, Timezone)` | List calendar events in range |
-| `GetEvent(EventId)` | Get event details |
+| `SearchEvents(Query, Start, End, Timezone, BodyAsText)` | Events in range whose subject or body contains `Query`; raises `EEventSearchLimitException` when the range holds more pages than `DefaultMaxEventSearchPages` |
+| `SearchEventPages(Query, Start, End, MaxPages, Timezone, BodyAsText)` | The same search over at most `MaxPages` pages; returns the matches so far with `HasMore` set when Graph has more pages |
+| `GetEvent(EventId)` | Get event details; `Organizer` holds the organizer's name and `OrganizerEmail` the address as Graph sends it |
 | `CreateEvent(Subject, Start, End, Location, Body, Attendees, IsAllDay, TimeZone, Sensitivity, IsOnlineMeeting)` | Create event; `Sensitivity` is a `TEventSensitivity` (`Normal`, `Personal`, `Private`, `Confidential`), default `Normal`. `IsOnlineMeeting` makes it a Teams meeting and returns the join link in `OnlineMeetingUrl`. Graph sends the invitations as soon as an event has attendees |
 | `UpdateEvent(EventId, Subject, Start, End, Location, Body, Attendees, IsAllDay, TimeZone, Sensitivity)` | Update event; a `Normal` sensitivity leaves the stored value untouched |
 | `ChangeEvent(EventId, Changes)` | Update only the fields set in a `TEventChanges` record (subject, start, end, location, attendees, online meeting); a field left at its default keeps its stored value. `Attendees` replaces the whole list |
