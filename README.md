@@ -270,15 +270,52 @@ Drive.Upload(Request, TEncoding.UTF8.GetBytes('# Idea'));
 
 A drive id and a folder id each fill one path segment: `ForDrive` and `ForFolder` percent-encode them and raise `EGraphDriveValidationError` for an empty id, `.` or `..`.
 
-`IfMatch` fails with `EGraphDrivePreconditionFailedError` when someone else changed the file since `GetItem`; `FailIfExists` fails with `EGraphDriveConflictError` when the name is taken. `Delta('')` starts a delta query and `LatestDeltaLink` returns a link that only reports changes from now on; follow `NextLink` until the page carries a `DeltaLink`, and start over when a link raises `EGraphDriveResyncRequiredError`. The client only follows next and delta links that point at its own Graph base URL, so the access token never leaves for another host, and `DownloadContent` sends no token at all because download URLs are pre-authenticated.
+`IfMatch` fails with `EGraphDrivePreconditionFailedError` when someone else changed the file since `GetItem`; `FailIfExists` fails with `EGraphDriveConflictError` when the name is taken. `Delta('')` starts a delta query and `LatestDeltaLink` returns a link that only reports changes from now on; follow `NextLink` until the page carries a `DeltaLink`, and start over when a link raises `EGraphDriveResyncRequiredError`. The client only follows next and delta links that point at its own Graph base URL, so the access token never leaves for another host, and `DownloadContent` sends no token at all because download URLs are pre-authenticated. `DownloadContent` returns the file in memory, up to the response size limit of the transport; `DownloadContentToStream` writes a file of any size to a stream of yours.
 
 ### 12. Ids, Links and Error Details
 
 Every id a client puts in a Graph path fills exactly one path segment. Message, folder, attachment, event, contact, site, drive item and page ids and the `MailboxAddress` are percent-encoded: everything outside `A-Z a-z 0-9 - . _ ~` becomes `%XX`, so a `/`, `?`, `#` or `%` in an id stays part of the id. An id that is empty, `.` or `..` raises `EInvalidGraphIdException` before any request is sent. Pass ids as Graph returned them, not percent-encoded.
 
-`DeltaSyncMessages` and the paging of `SearchEvents` follow a delta link or next link only when it starts with the Graph base URL (`https://graph.microsoft.com/v1.0/`). `GetAbsoluteUrl` and `GetAbsoluteUrlWithHeaders` raise `EGraphApiException` for any other URL, so these calls send the access token to Microsoft Graph only.
+`DeltaSyncMessages`, `DeltaSyncMessagesPage` and the paging of `SearchEvents` follow a delta link or next link only when it starts with the Graph base URL (`https://graph.microsoft.com/v1.0/`). `GetAbsoluteUrl` and `GetAbsoluteUrlWithHeaders` raise `EGraphApiException` for any other URL, so these calls send the access token to Microsoft Graph only.
 
 `SearchEvents` reads the calendar view page by page and filters on subject and body itself. It reads at most `DefaultMaxEventSearchPages` pages (50) and raises `EEventSearchLimitException` when Graph has more pages than that, so the result is either complete or an exception. `SearchEventPages` takes the page limit as an argument and returns a `TSearchEventsResult`: the matches of the pages it read in `Events`, and `HasMore` set when it stopped at the limit while Graph had more pages. A limit below 1 means the default.
+
+A delta sync of a mail folder comes in pages. `DeltaSyncMessagesPage` reads one page and returns a `TDeltaSyncPage` with the changes of that page and the link to go on with, so you decide how far to read and can store each page before asking for the following one:
+
+```pascal
+var Page := Mail.DeltaSyncMessagesPage('inbox', StoredDeltaLink);
+StoreChanges(Page.Changes);
+while Page.HasMore do
+begin
+  const NextLink = Page.NextLink;
+  Page := Mail.DeltaSyncMessagesPage('inbox', NextLink);
+  StoreChanges(Page.Changes);
+end;
+StoredDeltaLink := Page.DeltaLink;
+```
+
+An empty link starts a full sync, the `NextLink` of a page continues the sync, and the `DeltaLink` of the last page asks for the changes since that sync. `DeltaSyncMessages` walks the pages itself and returns every change in one `TDeltaSyncResult`; `InitializeDeltaLink` walks them to return the delta link alone. Both read at most `DefaultMaxDeltaSyncPages` pages (10,000) and raise `EDeltaSyncLimitException` when Graph has more pages than that, so the result is either complete or an exception. Each has an overload that takes the page limit as `MaxPages`; a limit below 1 means the default. An expired delta link raises `EDeltaLinkExpiredException` in all of them.
+
+The transport holds a response in memory up to a size limit: `DefaultMaxResponseBytes` (64 MiB), or the limit you pass to `TNetHttpTransport.Create`; a limit below 1 means the default. A larger response raises `EResponseSizeLimitException` while it comes in, whatever its `Content-Length` header says and whatever its status is. The limit covers every call that returns JSON and every call that returns content in memory: `GetAttachmentContent`, `GetMessageMimeContent`, `DownloadDriveItemBytes`, `GetRawBytes` and the drive client's `DownloadContent`. To set your own limit, create the transport and hand it to the client:
+
+```pascal
+const Transport: IGraphHttpTransport = TNetHttpTransport.Create(8 * 1024 * 1024);
+var Http := TGraphHttpClient.Create(Tokens.AccessToken, Transport);
+var Mail: IMailClient := TMailClient.Create(Http);
+```
+
+Content of any size goes to a stream of yours, outside that limit: `DownloadAttachmentContent` and `DownloadMessageMimeContent` on the mail client, `DownloadDriveItemToStream` on the SharePoint client, `DownloadContentToStream` on the drive client and `GetRawToStream` on `TGraphHttpClient`. They append to the stream, which has to support `Seek` and `Size` (a `TFileStream` or `TMemoryStream` does). When the call fails with an HTTP status, the stream is back at the size it had before the call; when the connection breaks halfway, it holds the part that arrived.
+
+```pascal
+const Target = TFileStream.Create(FileName, fmCreate);
+try
+  Mail.DownloadAttachmentContent(MessageId, AttachmentId, Target);
+finally
+  Target.Free;
+end;
+```
+
+`DownloadAttachmentContent` asks Graph for the raw content of the attachment: the file itself for a file attachment, the MIME content for an attached message or event. A reference attachment (a link to a file in OneDrive) has no content of its own and raises `EGraphApiException`.
 
 When Graph answers with an error, the log callback gets one `ERROR` line with the HTTP status, Graph's error code and the request id, for example `Graph API HTTP 404, code ErrorItemNotFound, request-id 0f6c...`. The response body is logged at `DEBUG` only. The exception text holds the status and Graph's own error message; a response without a Graph error object gives the status alone.
 
@@ -306,6 +343,8 @@ Source/
     MSGraph.Graph.Http.ErrorSummary.pas   -Status, error code and request id of a failed response, for the log
     MSGraph.Graph.Http.Redirect.pas       -Rules for following a redirect and for keeping the Authorization header
     MSGraph.Graph.Http.Redirect.Follower.pas -Follows redirects up to the limit
+    MSGraph.Graph.Http.ResponseBuffer.pas -Holds a response in memory up to the size limit
+    MSGraph.Graph.Http.Transport.pas      -TNetHttpTransport: sends requests, with the response size limit
     MSGraph.Graph.Path.pas                -Percent-encodes an id into one path segment
     MSGraph.Graph.JsonHelper.pas          -JSON parsing utilities (TGraphJson)
     MSGraph.Graph.Mail.Types.pas          -Mail record types (TMailMessage, TMailFolder, etc.)
@@ -355,6 +394,8 @@ All library exceptions inherit from `EMSGraphException`:
 | `EInvalidRecipientException` | `EGraphApiException` | A forward without recipients |
 | `EInvalidGraphIdException` | `EGraphApiException` | An id or mailbox address that is empty, `.` or `..` |
 | `EEventSearchLimitException` | `EGraphApiException` | An event search over more pages than the default page limit |
+| `EDeltaSyncLimitException` | `EGraphApiException` | A mail delta sync over more pages than the page limit |
+| `EResponseSizeLimitException` | `EGraphApiException` | A response held in memory that is larger than the response size limit of the transport |
 | `EGraphDriveError` | `EGraphApiException` | Any drive-client failure, with `StatusCode` and Graph's `ErrorCode`; subclasses per failure (`...AuthenticationError`, `...NotFoundError`, `...ConflictError`, `...PreconditionFailedError`, `...ResyncRequiredError`, `...RateLimitError`, `...ServerError`, `...NetworkError`, `...MappingError`, `...ValidationError`) |
 | `EDeltaLinkExpiredException` | `EGraphApiException` | An expired delta link, so a full resynchronisation is needed |
 
@@ -368,7 +409,13 @@ The validation exceptions sit under `EGraphApiException` on purpose: they report
 | `GetMessage(MessageId)` | Get full message by ID |
 | `GetMessage(MessageId, BodyFormat, IncludeUniqueBody)` | Get a message with its body as HTML or plain text, optionally with the unique body |
 | `GetMessageAttachments(MessageId)` | List attachments |
-| `GetAttachmentContent(MessageId, AttachmentId)` | Get attachment content |
+| `GetAttachmentContent(MessageId, AttachmentId)` | Get attachment content in memory, up to the response size limit |
+| `DownloadAttachmentContent(MessageId, AttachmentId, Destination)` | Write the content of an attachment of any size to a stream |
+| `GetMessageMimeContent(MessageId)` | The message as MIME in memory, up to the response size limit |
+| `DownloadMessageMimeContent(MessageId, Destination)` | Write the message as MIME to a stream |
+| `DeltaSyncMessagesPage(FolderId, Link)` | One page of a delta sync, with the `NextLink` or `DeltaLink` to go on with |
+| `DeltaSyncMessages(FolderId, DeltaLink)` / `DeltaSyncMessages(FolderId, DeltaLink, MaxPages)` | Every change since a delta link; raises `EDeltaSyncLimitException` when Graph has more pages than the limit |
+| `InitializeDeltaLink(FolderId)` / `InitializeDeltaLink(FolderId, MaxPages)` | The delta link of a folder as it is at the moment of the call, under the same page limit |
 | `CreateDraft(Subject, Body, To, Cc, Bcc, IsHtml)` | Create draft |
 | `CreateDraft(Subject, Body, To, Cc, Bcc, IsHtml, Headers)` | Create draft with custom internet message headers |
 | `UpdateDraft(MessageId, Subject, Body, To, Cc, Bcc, IsHtml)` | Update existing draft |
@@ -417,6 +464,8 @@ The validation exceptions sit under `EGraphApiException` on purpose: they report
 | `ListDriveItems(SiteId, FolderId, Top)` | List items in drive/folder |
 | `SearchDriveItems(SiteId, Query, Top)` | Search drive items |
 | `GetDriveItemContent(SiteId, ItemId)` | Get item details + download URL |
+| `DownloadDriveItemBytes(SiteId, Item)` | File bytes in memory, up to the response size limit |
+| `DownloadDriveItemToStream(SiteId, Item, Destination)` | Write a file of any size to a stream |
 
 ### TGraphDriveClient
 
@@ -424,7 +473,8 @@ The validation exceptions sit under `EGraphApiException` on purpose: they report
 |--------|-------------|
 | `GetItem(Path)` | Item metadata, including eTag and download URL |
 | `ListChildren(Path)` / `ListNext(NextLink)` | Children of a folder, page by page |
-| `DownloadContent(DownloadUrl)` | File bytes, without sending the token |
+| `DownloadContent(DownloadUrl)` | File bytes in memory, up to the response size limit, without sending the token |
+| `DownloadContentToStream(DownloadUrl, Destination)` | Write a file of any size to a stream, without sending the token |
 | `Upload(Request, Content)` | Create or replace a file (`Replace`, `FailIfExists`, `IfMatch`) |
 | `CreateFolder(ParentPath, Name)` | Create a folder; fails when the name exists |
 | `Move(Path, NewParentId, NewName)` | Move and/or rename an item |

@@ -49,6 +49,7 @@ contains
   MSGraph.Graph.Http.Types in '..\..\Source\Graph\MSGraph.Graph.Http.Types.pas',
   MSGraph.Graph.Http.Redirect in '..\..\Source\Graph\MSGraph.Graph.Http.Redirect.pas',
   MSGraph.Graph.Http.Redirect.Follower in '..\..\Source\Graph\MSGraph.Graph.Http.Redirect.Follower.pas',
+  MSGraph.Graph.Http.ResponseBuffer in '..\..\Source\Graph\MSGraph.Graph.Http.ResponseBuffer.pas',
   MSGraph.Graph.Http.Transport in '..\..\Source\Graph\MSGraph.Graph.Http.Transport.pas',
   MSGraph.Graph.Http.Redaction in '..\..\Source\Graph\MSGraph.Graph.Http.Redaction.pas',
   MSGraph.Graph.Http.ErrorSummary in '..\..\Source\Graph\MSGraph.Graph.Http.ErrorSummary.pas',

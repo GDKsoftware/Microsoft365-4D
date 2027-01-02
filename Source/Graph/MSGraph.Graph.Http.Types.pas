@@ -4,9 +4,12 @@ interface
 
 uses
   System.SysUtils,
-  System.Net.URLClient;
+  System.Net.URLClient,
+  MSGraph.OAuth2.Types;
 
 type
+  EResponseSizeLimitException = class(EGraphApiException);
+
   TGraphHttpRequest = record
   public
     Method: string;

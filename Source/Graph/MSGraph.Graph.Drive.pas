@@ -4,6 +4,7 @@ interface
 
 uses
   System.SysUtils,
+  System.Classes,
   System.Net.URLClient,
   MSGraph.Graph.Http.Types,
   MSGraph.Graph.Http.Interfaces,
@@ -49,6 +50,8 @@ type
     function UploadUrl(const Request: TGraphDriveUploadRequest): string;
     function Send(const Request: TGraphHttpRequest): TGraphHttpResponse;
     function SendBinary(const Request: TGraphHttpRequest): TGraphHttpResponse;
+    function SendToStream(const Request: TGraphHttpRequest; const Destination: TStream): TGraphHttpResponse;
+    function BuildDownloadRequest(const DownloadUrl: string): TGraphHttpRequest;
     function GetJson(const Url: string): string;
     procedure GuardGraphLink(const Link: string);
     procedure GuardSuccess(const Response: TGraphHttpResponse);
@@ -65,6 +68,7 @@ type
     function ListChildren(const Path: string): TGraphDrivePage;
     function ListNext(const NextLink: string): TGraphDrivePage;
     function DownloadContent(const DownloadUrl: string): TBytes;
+    procedure DownloadContentToStream(const DownloadUrl: string; const Destination: TStream);
     function Upload(const Request: TGraphDriveUploadRequest; const Content: TBytes): TGraphDriveItem;
     function CreateFolder(const ParentPath, Name: string): TGraphDriveItem;
     function Move(const Path, NewParentId, NewName: string): TGraphDriveItem;
@@ -129,13 +133,25 @@ end;
 
 function TGraphDriveClient.DownloadContent(const DownloadUrl: string): TBytes;
 begin
-  if DownloadUrl.Trim.IsEmpty then
-    raise EGraphDriveValidationError.Create(0, '', SMissingDownloadUrl);
-
-  const Request = NewRequest(MethodGet, DownloadUrl, nil);
+  const Request = BuildDownloadRequest(DownloadUrl);
   const Response = SendBinary(Request);
   GuardSuccess(Response);
   Result := Response.ContentBytes;
+end;
+
+procedure TGraphDriveClient.DownloadContentToStream(const DownloadUrl: string; const Destination: TStream);
+begin
+  const Request = BuildDownloadRequest(DownloadUrl);
+  const Response = SendToStream(Request, Destination);
+  GuardSuccess(Response);
+end;
+
+function TGraphDriveClient.BuildDownloadRequest(const DownloadUrl: string): TGraphHttpRequest;
+begin
+  if DownloadUrl.Trim.IsEmpty then
+    raise EGraphDriveValidationError.Create(0, '', SMissingDownloadUrl);
+
+  Result := NewRequest(MethodGet, DownloadUrl, nil);
 end;
 
 function TGraphDriveClient.Upload(const Request: TGraphDriveUploadRequest; const Content: TBytes): TGraphDriveItem;
@@ -275,6 +291,19 @@ begin
   except
     on E: ENetException do
       raise EGraphDriveNetworkError.Create(0, '', Format(SUnreachable, [E.Message]));
+  end;
+end;
+
+function TGraphDriveClient.SendToStream(const Request: TGraphHttpRequest; const Destination: TStream): TGraphHttpResponse;
+begin
+  try
+    Result := FTransport.ExecuteToStream(Request, Destination);
+  except
+    on E: ENetException do
+    begin
+      const Reason = Format(SUnreachable, [E.Message]);
+      raise EGraphDriveNetworkError.Create(0, '', Reason);
+    end;
   end;
 end;
 

@@ -4,6 +4,7 @@ interface
 
 uses
   System.SysUtils,
+  System.Classes,
   MSGraph.Graph.Drive.Types;
 
 type
@@ -22,6 +23,9 @@ type
     function ListNext(const NextLink: string): TGraphDrivePage;
     /// GET {downloadUrl} without an Authorization header.
     function DownloadContent(const DownloadUrl: string): TBytes;
+    /// GET {downloadUrl} without an Authorization header, written to the end of
+    /// Destination and outside the response size limit of the transport.
+    procedure DownloadContentToStream(const DownloadUrl: string; const Destination: TStream);
     /// PUT {drive}/root:/{path}:/content
     function Upload(const Request: TGraphDriveUploadRequest; const Content: TBytes): TGraphDriveItem;
     /// POST {drive}/root:/{parent}:/children - fails when the name exists.
