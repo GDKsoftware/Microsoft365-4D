@@ -321,7 +321,7 @@ When Graph answers with an error, the log callback gets one `ERROR` line with th
 
 The transport (`TNetHttpTransport`, used by every client including the drive client) follows redirects itself, up to five in a row; one more raises `EGraphApiException`. The `Authorization` header travels along only while the redirect stays on the scheme, host and port of the original request. A redirect to another host, such as the download address behind a `/content` call, is followed without that header. A redirect from `https` to `http` raises `EGraphApiException`. A `303`, and a `301` or `302` that answers a `POST`, continues as a `GET` without body.
 
-A failed token request raises `EOAuth2TokenRequestException`. Its message holds the HTTP status and the error code of the token endpoint, such as `invalid_grant`. The description that Microsoft sends along, which can name accounts and trace ids, is available in `ErrorDescription`; `StatusCode` and `ErrorCode` are properties as well. The token request goes to the token endpoint only: a redirect answer is not followed and raises this exception with its status.
+A failed token request raises `EOAuth2TokenRequestException`. Its message holds the HTTP status and the error code of the token endpoint, such as `invalid_grant`. The description that Microsoft sends along, which can name accounts and trace ids, is available in `ErrorDescription`; `StatusCode` and `ErrorCode` are properties as well. The token request goes to the token endpoint only: a redirect answer is not followed and raises this exception with its status. The response of the token endpoint is held in memory up to `MaxTokenResponseBytes` (1 MiB), a fixed limit; a larger response raises `EOAuth2ResponseSizeLimitException` while it comes in, whatever its `Content-Length` header says and whatever its status is.
 
 ## Project Structure
 
@@ -336,6 +336,7 @@ Source/
     MSGraph.OAuth2.PKCE.Random.Posix.pas  -Random bytes from /dev/urandom
     MSGraph.OAuth2.Client.pas             -OAuth2 flow: auth URL, token exchange, refresh
     MSGraph.OAuth2.Exceptions.pas         -EOAuth2TokenRequestException with status, error code and description
+    MSGraph.OAuth2.TokenEndpoint.pas      -Posts a form to the token endpoint, with the response size limit
     MSGraph.OAuth2.TokenStore.pas         -Thread-safe in-memory token + PKCE storage
   Graph/
     MSGraph.Graph.Http.pas                -Graph API HTTP client with error handling
@@ -387,6 +388,7 @@ All library exceptions inherit from `EMSGraphException`:
 | `EOAuth2Exception` | `EMSGraphException` | Token exchange failures, invalid responses |
 | `EOAuth2RandomException` | `EOAuth2Exception` | The system random source is unavailable while generating a PKCE session |
 | `EOAuth2TokenRequestException` | `EOAuth2Exception` | The token endpoint answered with an error; carries `StatusCode`, `ErrorCode` and `ErrorDescription` |
+| `EOAuth2ResponseSizeLimitException` | `EOAuth2Exception` | A response of the token endpoint that is larger than `MaxTokenResponseBytes` |
 | `EGraphApiException` | `EMSGraphException` | Anything that stops a Graph call from succeeding: an HTTP error, a missing access token, an interrupted upload, or a request the library refuses to send |
 | `ETokenStoreException` | `EMSGraphException` | Missing tokens, expired PKCE sessions |
 | `EInvalidMailHeaderException` | `EGraphApiException` | Invalid custom mail header supplied by the caller |

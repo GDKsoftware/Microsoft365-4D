@@ -108,6 +108,7 @@
         <DCCReference Include="MSGraph.Graph.Drive.Tests.pas"/>
         <DCCReference Include="MSGraph.Graph.SharePoint.Tests.pas"/>
         <DCCReference Include="MSGraph.OAuth2.Exceptions.Tests.pas"/>
+        <DCCReference Include="MSGraph.OAuth2.TokenEndpoint.Tests.pas"/>
         <DCCReference Include="MSGraph.OAuth2.PKCE.Characters.pas"/>
         <DCCReference Include="MSGraph.OAuth2.PKCE.Tests.pas"/>
         <DCCReference Include="MSGraph.OAuth2.PKCE.Random.Stub.pas"/>

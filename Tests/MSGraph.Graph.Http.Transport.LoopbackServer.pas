@@ -23,6 +23,9 @@ type
       LoopbackAddress = '127.0.0.1';
       AnyFreePort = 0;
       UrlFormat = 'http://%s:%d/';
+      ContentLengthPrefix = 'Content-Length:';
+
+    class function ReadContentLength(const HeaderLine: string): Integer; static;
 
     procedure Serve(Context: TIdContext);
 
@@ -46,6 +49,15 @@ uses
   IdGlobal;
 
 { TLoopbackHttpServer }
+
+class function TLoopbackHttpServer.ReadContentLength(const HeaderLine: string): Integer;
+begin
+  const PrefixLength = Length(ContentLengthPrefix);
+  const HeaderValue = HeaderLine.Substring(PrefixLength);
+  const ByteCount = HeaderValue.Trim;
+
+  Result := StrToInt(ByteCount);
+end;
 
 constructor TLoopbackHttpServer.Create;
 begin
@@ -95,10 +107,18 @@ procedure TLoopbackHttpServer.Serve(Context: TIdContext);
 begin
   const Handler = Context.Connection.IOHandler;
 
+  var RequestBodyLength := 0;
   var RequestLine: string;
   repeat
     RequestLine := Handler.ReadLn;
+
+    const IsContentLength = RequestLine.StartsWith(ContentLengthPrefix, True);
+    if IsContentLength then
+      RequestBodyLength := ReadContentLength(RequestLine);
   until RequestLine.IsEmpty;
+
+  // A connection closed with request bytes unread can be reset before the client has the response.
+  Handler.Discard(RequestBodyLength);
 
   Handler.Write(TIdBytes(FResponse));
 
