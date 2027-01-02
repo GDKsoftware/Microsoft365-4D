@@ -28,6 +28,8 @@ type
     [Test]
     procedure ListDriveItems_ResponseWithDownloadUrl_ReturnsDownloadUrl;
     [Test]
+    procedure GetDriveItemContent_DownloadUrlThatIsNoText_LeavesDownloadUrlEmpty;
+    [Test]
     procedure GetDriveItemContent_SelectsDownloadUrl;
     [Test]
     procedure ListDriveItems_SelectsDownloadUrl;
@@ -67,6 +69,7 @@ const
     '"file":{"mimeType":"application/vnd.openxmlformats-officedocument.wordprocessingml.document"},' +
     '"' + DownloadUrlKey + '":"' + DownloadUrl + '"}';
   DriveItemListJson = '{"value":[' + DriveItemJson + ']}';
+  DriveItemWithNumericDownloadUrlJson = '{"id":"' + ItemId + '","name":"Report.docx","' + DownloadUrlKey + '":42}';
   EmptyListJson = '{"value":[]}';
   SelectNotRequestingDownloadUrlFormat = '$select must request the download URL: %s';
   IdWithSlash = 'AAA/BBB';
@@ -117,6 +120,15 @@ begin
 
   Assert.AreEqual(1, Integer(Length(Items)));
   Assert.AreEqual(DownloadUrl, Items[0].DownloadUrl);
+end;
+
+procedure TSharePointClientTests.GetDriveItemContent_DownloadUrlThatIsNoText_LeavesDownloadUrlEmpty;
+begin
+  FFake.EnqueueResponse(200, DriveItemWithNumericDownloadUrlJson);
+
+  const Item = FSharePointClient.GetDriveItemContent(SiteId, ItemId);
+
+  Assert.IsEmpty(Item.DownloadUrl);
 end;
 
 procedure TSharePointClientTests.GetDriveItemContent_SelectsDownloadUrl;

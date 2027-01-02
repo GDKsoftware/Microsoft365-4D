@@ -30,6 +30,8 @@ type
     [Test]
     procedure GetItem_File_MapsItemFields;
     [Test]
+    procedure GetItem_DownloadUrlThatIsNoText_LeavesDownloadUrlEmpty;
+    [Test]
     procedure GetItem_EmptyPath_RequestsTheRoot;
     [Test]
     procedure GetItem_ParentReference_MapsParentDriveId;
@@ -147,6 +149,7 @@ const
   FileFormat                  = '{"id":"%s","name":"%s","eTag":"%s","cTag":"c-%s","size":12,' +
                                 '"lastModifiedDateTime":"2026-10-14T10:15:30Z","parentReference":{"id":"parent-1","driveId":"d1"},' +
                                 '"file":{"mimeType":"text/markdown"},"@microsoft.graph.downloadUrl":"https://files.example/%s"}';
+  FileWithNumericDownloadUrl  = '{"id":"f1","name":"Today.md","eTag":"e-f1","file":{"mimeType":"text/markdown"},"@microsoft.graph.downloadUrl":42}';
   FolderFormat                = '{"id":"%s","name":"%s","eTag":"e-%s","folder":{"childCount":1},"parentReference":{"id":"root-1"}}';
   ShortcutJson                = '{"id":"s1","name":"Gedeeld","eTag":"e-s1","parentReference":{"id":"root-1","driveId":"mine"},' +
                                 '"remoteItem":{"id":"r1","parentReference":{"driveId":"owner"},"folder":{"childCount":3}}}';
@@ -236,6 +239,15 @@ begin
   Assert.AreEqual('https://files.example/f1', Item.DownloadUrl);
   Assert.IsFalse(Item.IsDeleted);
   Assert.IsTrue(Item.Raw.Contains('"mimeType"'));
+end;
+
+procedure TGraphDriveClientTests.GetItem_DownloadUrlThatIsNoText_LeavesDownloadUrlEmpty;
+begin
+  FFake.EnqueueResponse(200, FileWithNumericDownloadUrl);
+
+  const Item = FDrive.GetItem(TodayPath);
+
+  Assert.IsEmpty(Item.DownloadUrl);
 end;
 
 procedure TGraphDriveClientTests.GetItem_EmptyPath_RequestsTheRoot;

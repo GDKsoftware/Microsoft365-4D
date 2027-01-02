@@ -153,7 +153,7 @@ begin
   Result := '';
 
   const DownloadUrlValue = ItemObj.GetValue(DownloadUrlKey);
-  const HasDownloadUrl = (DownloadUrlValue is TJSONString);
+  const HasDownloadUrl = TGraphJson.IsText(DownloadUrlValue);
   if HasDownloadUrl then
     Result := TJSONString(DownloadUrlValue).Value;
 end;

@@ -41,6 +41,7 @@ implementation
 
 uses
   System.SysUtils,
+  System.NetConsts,
   System.Net.URLClient,
   MSGraph.Graph.Http.Types,
   MSGraph.OAuth2.Exceptions;

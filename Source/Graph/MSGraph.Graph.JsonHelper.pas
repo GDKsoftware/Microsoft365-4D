@@ -21,6 +21,8 @@ type
     class function HasError(const Obj: TJSONObject): Boolean;
     class function GetErrorMessage(const Obj: TJSONObject): string;
     class function HasNextPage(const Obj: TJSONObject): Boolean;
+
+    class function IsText(const Value: TJSONValue): Boolean;
   end;
 
 implementation
@@ -36,7 +38,7 @@ begin
     Exit;
 
   var Value := Obj.FindValue(Path);
-  if Assigned(Value) and (Value is TJSONString) then
+  if IsText(Value) then
     Result := TJSONString(Value).Value;
 end;
 
@@ -117,8 +119,9 @@ begin
   if (Index < 0) or (Index >= Arr.Count) then
     Exit;
 
-  if Arr.Items[Index] is TJSONString then
-    Result := TJSONString(Arr.Items[Index]).Value;
+  const Value = Arr.Items[Index];
+  if IsText(Value) then
+    Result := TJSONString(Value).Value;
 end;
 
 class function TGraphJson.HasError(const Obj: TJSONObject): Boolean;
@@ -136,7 +139,7 @@ begin
   if not Assigned(ErrorValue) then
     Exit;
 
-  if ErrorValue is TJSONString then
+  if IsText(ErrorValue) then
   begin
     Result := TJSONString(ErrorValue).Value;
     Exit;
@@ -146,7 +149,7 @@ begin
     Exit;
 
   var MessageValue := TJSONObject(ErrorValue).FindValue('message');
-  if Assigned(MessageValue) and (MessageValue is TJSONString) then
+  if IsText(MessageValue) then
     Result := TJSONString(MessageValue).Value
   else
     Result := ErrorValue.ToString;
@@ -155,6 +158,12 @@ end;
 class function TGraphJson.HasNextPage(const Obj: TJSONObject): Boolean;
 begin
   Result := Assigned(Obj) and Assigned(Obj.GetValue('@odata.nextLink'));
+end;
+
+class function TGraphJson.IsText(const Value: TJSONValue): Boolean;
+begin
+  // Up to Delphi 12 TJSONNumber descends from TJSONString, so there a number is a TJSONString too.
+  Result := (Value is TJSONString) and not (Value is TJSONNumber);
 end;
 
 end.

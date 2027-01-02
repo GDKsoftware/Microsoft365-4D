@@ -162,7 +162,7 @@ end;
 class function TGraphDriveMapper.KeyString(const Obj: TJSONObject; const Key: string): string;
 begin
   const Value = Obj.GetValue(Key);
-  if Value is TJSONString then
+  if TGraphJson.IsText(Value) then
     Result := TJSONString(Value).Value
   else
     Result := '';
