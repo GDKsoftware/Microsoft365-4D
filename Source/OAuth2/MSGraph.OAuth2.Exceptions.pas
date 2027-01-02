@@ -31,6 +31,9 @@ type
     property ErrorDescription: string read FErrorDescription;
   end;
 
+  // The token endpoint sent more than MaxTokenResponseBytes, with any status.
+  EOAuth2ResponseSizeLimitException = class(EOAuth2Exception);
+
 implementation
 
 uses

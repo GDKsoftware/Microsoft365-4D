@@ -33,6 +33,7 @@ uses
   MSGraph.Graph.Drive.Tests in 'MSGraph.Graph.Drive.Tests.pas',
   MSGraph.Graph.SharePoint.Tests in 'MSGraph.Graph.SharePoint.Tests.pas',
   MSGraph.OAuth2.Exceptions.Tests in 'MSGraph.OAuth2.Exceptions.Tests.pas',
+  MSGraph.OAuth2.TokenEndpoint.Tests in 'MSGraph.OAuth2.TokenEndpoint.Tests.pas',
   MSGraph.OAuth2.PKCE.Characters in 'MSGraph.OAuth2.PKCE.Characters.pas',
   MSGraph.OAuth2.PKCE.Tests in 'MSGraph.OAuth2.PKCE.Tests.pas',
   MSGraph.OAuth2.PKCE.Random.Stub in 'MSGraph.OAuth2.PKCE.Random.Stub.pas',

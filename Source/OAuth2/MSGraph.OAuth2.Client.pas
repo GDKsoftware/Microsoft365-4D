@@ -18,7 +18,7 @@ type
     procedure Log(const Level: string; const Message: string);
 
     const
-      ContentTypeFormUrlEncoded = 'application/x-www-form-urlencoded';
+      StatusOk = 200;
       LogInfo = 'INFO';
       LogDebug = 'DEBUG';
   public
@@ -42,12 +42,10 @@ implementation
 uses
   System.SysUtils,
   System.JSON,
-  System.Net.HttpClient,
-  System.Net.URLClient,
-  System.NetConsts,
   System.NetEncoding,
   System.DateUtils,
-  MSGraph.OAuth2.Exceptions;
+  MSGraph.OAuth2.Exceptions,
+  MSGraph.OAuth2.TokenEndpoint;
 
 constructor TOAuth2Client.Create(const Config: TOAuth2Config; const LogProc: TLogProc);
 begin
@@ -96,20 +94,17 @@ end;
 
 function TOAuth2Client.PostTokenRequest(const PostData: TStringList): TOAuth2TokenResponse;
 begin
-  var HttpClient := THTTPClient.Create;
+  const TokenEndpoint = TOAuth2TokenEndpoint.Create(FConfig.TokenUrl);
   try
-    // The form holds the client secret, the code or the refresh token, so it
-    // goes to the token endpoint only: a redirect is returned as the answer.
-    HttpClient.HandleRedirects := False;
-    HttpClient.ContentType     := ContentTypeFormUrlEncoded;
-    var Response := HttpClient.Post(FConfig.TokenUrl, PostData);
-    const ResponseBody = Response.ContentAsString;
-    if Response.StatusCode <> 200 then
-      raise EOAuth2TokenRequestException.Create(Response.StatusCode, ResponseBody);
+    const Response = TokenEndpoint.PostForm(PostData);
 
-    Result := ParseTokenResponse(ResponseBody);
+    const IsTokenResponse = (Response.StatusCode = StatusOk);
+    if not IsTokenResponse then
+      raise EOAuth2TokenRequestException.Create(Response.StatusCode, Response.Body);
+
+    Result := ParseTokenResponse(Response.Body);
   finally
-    HttpClient.Free;
+    TokenEndpoint.Free;
   end;
 end;
 
