@@ -4,6 +4,7 @@ interface
 
 uses
   System.SysUtils,
+  System.Classes,
   System.JSON,
   System.Net.URLClient,
   MSGraph.OAuth2.Types,
@@ -29,6 +30,8 @@ type
     function BuildHeaders: TArray<TNetHeader>;
     function BuildAuthorizationHeader: TArray<TNetHeader>;
     function BuildUploadHeaders(const ContentRange: string): TArray<TNetHeader>;
+    function BuildRawRequest(const Endpoint: string): TGraphHttpRequest;
+    class procedure GuardRawResponse(const Response: TGraphHttpResponse); static;
     function ExecuteRequest(const Method: string; const Url: string; const Body: string = ''): TJSONObject;
     function ParseResponse(const Response: TGraphHttpResponse): TJSONObject;
     function ParseErrorResponse(const StatusCode: Integer; const ResponseText: string): TJSONObject;
@@ -59,13 +62,17 @@ type
       LogFormatFailureBody = '%s response body: %s';
       ErrorFormatStatusOnly = 'HTTP %d: the response carries no Graph error';
       ErrorFormatForeignUrl = 'Refusing to send the access token to a URL outside %s';
+      ErrorFormatRawContent = 'HTTP %d fetching raw content';
   public
     constructor Create(const AccessToken: string; const LogProc: TLogProc = nil); overload;
     constructor Create(const AccessToken: string; const Transport: IGraphHttpTransport;
       const LogProc: TLogProc = nil); overload;
 
     function Get(const Endpoint: string; const QueryParams: string = ''): TJSONObject;
+    // The whole content in memory, within the response size limit of the transport.
     function GetRawBytes(const Endpoint: string): TBytes;
+    // The content written to the end of Destination, without a size limit.
+    procedure GetRawToStream(const Endpoint: string; const Destination: TStream);
     function Post(const Endpoint: string; const Body: string = ''): TJSONObject;
     function PostRaw(const Endpoint: string; const Body: string): TGraphHttpResponse;
     function Patch(const Endpoint: string; const Body: string): TJSONObject;
@@ -282,21 +289,40 @@ end;
 
 function TGraphHttpClient.GetRawBytes(const Endpoint: string): TBytes;
 begin
-  ValidateAccessToken;
+  const Request = BuildRawRequest(Endpoint);
 
-  var Url := BuildUrl(Endpoint);
-  Log(LogDebug, Format('%s %s (raw)', [MethodGet, TGraphUrlRedactor.Redact(Url)]));
-
-  var Request := Default(TGraphHttpRequest);
-  Request.Method := MethodGet;
-  Request.Url := Url;
-  Request.Headers := BuildAuthorizationHeader;
-
-  var Response := FTransport.ExecuteBinary(Request);
-  if not Response.IsSuccess then
-    raise EGraphApiException.Create(Format('HTTP %d fetching raw content', [Response.StatusCode]));
+  const Response = FTransport.ExecuteBinary(Request);
+  GuardRawResponse(Response);
 
   Result := Response.ContentBytes;
+end;
+
+procedure TGraphHttpClient.GetRawToStream(const Endpoint: string; const Destination: TStream);
+begin
+  const Request = BuildRawRequest(Endpoint);
+
+  const Response = FTransport.ExecuteToStream(Request, Destination);
+  GuardRawResponse(Response);
+end;
+
+function TGraphHttpClient.BuildRawRequest(const Endpoint: string): TGraphHttpRequest;
+begin
+  ValidateAccessToken;
+
+  const Url = BuildUrl(Endpoint);
+  const RedactedUrl = TGraphUrlRedactor.Redact(Url);
+  Log(LogDebug, Format('%s %s (raw)', [MethodGet, RedactedUrl]));
+
+  Result := Default(TGraphHttpRequest);
+  Result.Method  := MethodGet;
+  Result.Url     := Url;
+  Result.Headers := BuildAuthorizationHeader;
+end;
+
+class procedure TGraphHttpClient.GuardRawResponse(const Response: TGraphHttpResponse);
+begin
+  if not Response.IsSuccess then
+    raise EGraphApiException.CreateFmt(ErrorFormatRawContent, [Response.StatusCode]);
 end;
 
 function TGraphHttpClient.GetWithHeaders(const Endpoint: string; const QueryParams: string;

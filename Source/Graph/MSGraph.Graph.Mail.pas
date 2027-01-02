@@ -4,6 +4,7 @@ interface
 
 uses
   System.SysUtils,
+  System.Classes,
   System.JSON,
   MSGraph.OAuth2.Types,
   MSGraph.Graph.Http,
@@ -12,6 +13,18 @@ uses
 
 type
   TMailClient = class(TInterfacedObject, IMailClient)
+  strict private
+    type
+      // The changes of the pages read so far; grows by doubling, so adding a page stays cheap in a long sync.
+      TDeltaChangeList = record
+      strict private
+        FChanges: TArray<TDeltaMessageChange>;
+        FCount: Integer;
+      public
+        procedure Add(const PageChanges: TArray<TDeltaMessageChange>);
+        function ToArray: TArray<TDeltaMessageChange>;
+      end;
+
   strict private
     FGraphClient: TGraphHttpClient;
     FOwnsClient: Boolean;
@@ -66,8 +79,14 @@ type
     class function BuildLastVerbBody(const Verb: TMailLastVerb;
       const ExecutedAtUtc: TDateTime): TJSONObject; static;
     class function VerbForReply(const ReplyAll: Boolean): TMailLastVerb; static;
-    function ExecuteDeltaPages(const FolderId, SelectFields, DeltaLink: string;
-      const ItemProcessor: TProc<TJSONObject>): string;
+    function SyncDeltaPages(const FolderId: string; const DeltaLink: string; const MaxPages: Integer; const KeepChanges: Boolean): TDeltaSyncResult;
+    function ReadDeltaPage(const FolderId: string; const Link: string; const KeepChanges: Boolean): TDeltaSyncPage;
+    function RequestDeltaPage(const FolderId: string; const Link: string): TJSONObject;
+    class procedure GuardDeltaResponse(const Response: TJSONObject); static;
+    class function ParseDeltaChanges(const Response: TJSONObject): TArray<TDeltaMessageChange>; static;
+    class function ParseDeltaChange(const ItemObj: TJSONObject): TDeltaMessageChange; static;
+    class function ReadDeltaLink(const Response: TJSONObject; const Key: string): string; static;
+    class function ResolveDeltaPageLimit(const MaxPages: Integer): Integer; static;
 
     const
       ContentTypeHtml = 'HTML';
@@ -105,6 +124,11 @@ type
       ODataTypeKey = '@odata.type';
       MimeMessageContentType = 'message/rfc822';
       AttachmentContentUnavailable = 'Attachment "%s" has no downloadable content (%s)';
+      DeltaEndpointFormat = '%s/messages/delta';
+      DeltaLinkKey = '@odata.deltaLink';
+      NextLinkKey = '@odata.nextLink';
+      RemovedKey = '@removed';
+      DeltaSyncLimitReached = 'The delta sync stopped after %d pages while Graph has more: raise the page limit or read the sync page by page';
       PlainTextQuoteLines: array[0..6] of string = (
         '%s',
         '',
@@ -159,8 +183,16 @@ type
     function AddAttachmentAndGetId(const MessageId, FileName, ContentType: string;
       const ContentBytes: TBytes): string;
     function GetMessageMimeContent(const MessageId: string): TBytes;
-    function DeltaSyncMessages(const FolderId: string; const DeltaLink: string): TDeltaSyncResult;
-    function InitializeDeltaLink(const FolderId: string): string;
+
+    procedure DownloadMessageMimeContent(const MessageId: string; const Destination: TStream);
+    procedure DownloadAttachmentContent(const MessageId: string; const AttachmentId: string; const Destination: TStream);
+
+    function DeltaSyncMessages(const FolderId: string; const DeltaLink: string): TDeltaSyncResult; overload;
+    function DeltaSyncMessages(const FolderId: string; const DeltaLink: string; const MaxPages: Integer): TDeltaSyncResult; overload;
+    function InitializeDeltaLink(const FolderId: string): string; overload;
+    function InitializeDeltaLink(const FolderId: string; const MaxPages: Integer): string; overload;
+
+    function DeltaSyncMessagesPage(const FolderId: string; const Link: string): TDeltaSyncPage;
 
     property GraphClient: TGraphHttpClient read FGraphClient;
   end;
@@ -170,6 +202,7 @@ implementation
 uses
   System.Character,
   System.DateUtils,
+  System.Math,
   System.NetEncoding,
   System.TypInfo,
   MSGraph.Graph.JsonHelper,
@@ -1210,6 +1243,22 @@ begin
   Result := FGraphClient.GetRawBytes(MessageEndpoint(MessageId) + '/$value');
 end;
 
+procedure TMailClient.DownloadMessageMimeContent(const MessageId: string; const Destination: TStream);
+begin
+  const MessagePath      = MessageEndpoint(MessageId);
+  const RawValueEndpoint = Format(RawValueEndpointFormat, [MessagePath]);
+
+  FGraphClient.GetRawToStream(RawValueEndpoint, Destination);
+end;
+
+procedure TMailClient.DownloadAttachmentContent(const MessageId: string; const AttachmentId: string; const Destination: TStream);
+begin
+  const AttachmentPath   = AttachmentEndpoint(MessageId, AttachmentId);
+  const RawValueEndpoint = Format(RawValueEndpointFormat, [AttachmentPath]);
+
+  FGraphClient.GetRawToStream(RawValueEndpoint, Destination);
+end;
+
 function TMailClient.ForwardMessage(const MessageId, Comment: string;
   const Recipients: TArray<string>;
   const MarkOriginalAsForwarded: Boolean = True): Boolean;
@@ -1235,102 +1284,191 @@ begin
     SetMessageLastVerb(MessageId, TMailLastVerb.Forwarded);
 end;
 
-function TMailClient.ExecuteDeltaPages(const FolderId, SelectFields, DeltaLink: string;
-  const ItemProcessor: TProc<TJSONObject>): string;
-begin
-  Result := '';
-
-  var Response: TJSONObject;
-  const IsInitialSync = DeltaLink.IsEmpty;
-  if IsInitialSync then
-  begin
-    var Endpoint := FolderEndpoint(FolderId) + '/messages/delta';
-    Response := FGraphClient.Get(Endpoint, '$select=' + SelectFields);
-  end
-  else
-    Response := FGraphClient.GetAbsoluteUrl(DeltaLink);
-
-  var Done: Boolean;
-  repeat
-    var NextLink := '';
-    try
-      if TGraphJson.HasError(Response) then
-      begin
-        var ErrorMsg := TGraphJson.GetErrorMessage(Response);
-        const IsDeltaExpired = ErrorMsg.Contains('HTTP 410') or
-          ErrorMsg.Contains('resyncRequired') or ErrorMsg.Contains('syncStateNotFound');
-        if IsDeltaExpired then
-          raise EDeltaLinkExpiredException.Create(ErrorMsg);
-        raise EGraphApiException.Create(ErrorMsg);
-      end;
-
-      if Assigned(ItemProcessor) then
-      begin
-        var ValueArray := TGraphJson.GetArray(Response, 'value');
-        if Assigned(ValueArray) then
-          for var Index := 0 to ValueArray.Count - 1 do
-          begin
-            var ItemObj := TGraphJson.ArrayItem(ValueArray, Index);
-            if Assigned(ItemObj) then
-              ItemProcessor(ItemObj);
-          end;
-      end;
-
-      var DeltaLinkValue := Response.GetValue('@odata.deltaLink');
-      if Assigned(DeltaLinkValue) then
-        Result := DeltaLinkValue.Value;
-
-      var NextLinkValue := Response.GetValue('@odata.nextLink');
-      if Assigned(NextLinkValue) then
-        NextLink := NextLinkValue.Value;
-
-      Done := (not Result.IsEmpty) or NextLink.IsEmpty;
-    finally
-      Response.Free;
-    end;
-
-    if not Done then
-      Response := FGraphClient.GetAbsoluteUrl(NextLink);
-  until Done;
-end;
-
 function TMailClient.DeltaSyncMessages(const FolderId: string; const DeltaLink: string): TDeltaSyncResult;
 begin
-  Result := Default(TDeltaSyncResult);
-  var Changes: TArray<TDeltaMessageChange>;
-  var ChangeCount := 0;
+  Result := SyncDeltaPages(FolderId, DeltaLink, DefaultMaxDeltaSyncPages, True);
+end;
 
-  Result.DeltaLink := ExecuteDeltaPages(FolderId, MessageSelectFields, DeltaLink,
-    procedure(ItemObj: TJSONObject)
-    begin
-      if ChangeCount >= Length(Changes) then
-        SetLength(Changes, ChangeCount + 256);
-
-      var Change: TDeltaMessageChange;
-      const IsRemoved = Assigned(TGraphJson.GetObject(ItemObj, '@removed'));
-      if IsRemoved then
-      begin
-        Change.IsRemoved := True;
-        Change.Message := Default(TMailMessage);
-        Change.Message.Id := TGraphJson.GetString(ItemObj, 'id');
-      end
-      else
-      begin
-        Change.IsRemoved := False;
-        Change.Message := ParseMessage(ItemObj);
-      end;
-
-      Changes[ChangeCount] := Change;
-      Inc(ChangeCount);
-    end);
-
-  SetLength(Changes, ChangeCount);
-  Result.Changes := Changes;
+function TMailClient.DeltaSyncMessages(const FolderId: string; const DeltaLink: string; const MaxPages: Integer): TDeltaSyncResult;
+begin
+  Result := SyncDeltaPages(FolderId, DeltaLink, MaxPages, True);
 end;
 
 function TMailClient.InitializeDeltaLink(const FolderId: string): string;
 begin
-  Result := ExecuteDeltaPages(FolderId, MessageSelectFields, '', nil);
+  Result := InitializeDeltaLink(FolderId, DefaultMaxDeltaSyncPages);
+end;
+
+function TMailClient.InitializeDeltaLink(const FolderId: string; const MaxPages: Integer): string;
+begin
+  const FullSync = SyncDeltaPages(FolderId, '', MaxPages, False);
+
+  Result := FullSync.DeltaLink;
+end;
+
+function TMailClient.DeltaSyncMessagesPage(const FolderId: string; const Link: string): TDeltaSyncPage;
+begin
+  Result := ReadDeltaPage(FolderId, Link, True);
+end;
+
+function TMailClient.SyncDeltaPages(const FolderId: string; const DeltaLink: string; const MaxPages: Integer; const KeepChanges: Boolean): TDeltaSyncResult;
+begin
+  const PageLimit = ResolveDeltaPageLimit(MaxPages);
+
+  var Changes   := Default(TDeltaChangeList);
+  var Page      := ReadDeltaPage(FolderId, DeltaLink, KeepChanges);
+  var PagesRead := 1;
+  Changes.Add(Page.Changes);
+
+  while Page.HasMore do
+  begin
+    const LimitReached = (PagesRead = PageLimit);
+    if LimitReached then
+      raise EDeltaSyncLimitException.CreateFmt(DeltaSyncLimitReached, [PageLimit]);
+
+    // A copy: ReadDeltaPage resets its result, which is Page, before it requests the link.
+    const PageLink = Page.NextLink;
+    Page := ReadDeltaPage(FolderId, PageLink, KeepChanges);
+    Inc(PagesRead);
+    Changes.Add(Page.Changes);
+  end;
+
+  Result           := Default(TDeltaSyncResult);
+  Result.Changes   := Changes.ToArray;
+  Result.DeltaLink := Page.DeltaLink;
+end;
+
+class function TMailClient.ResolveDeltaPageLimit(const MaxPages: Integer): Integer;
+begin
+  Result := MaxPages;
+
+  const UsesDefaultLimit = (MaxPages < 1);
+  if UsesDefaultLimit then
+    Result := DefaultMaxDeltaSyncPages;
+end;
+
+function TMailClient.ReadDeltaPage(const FolderId: string; const Link: string; const KeepChanges: Boolean): TDeltaSyncPage;
+begin
+  Result := Default(TDeltaSyncPage);
+
+  const Response = RequestDeltaPage(FolderId, Link);
+  try
+    GuardDeltaResponse(Response);
+
+    if KeepChanges then
+      Result.Changes := ParseDeltaChanges(Response);
+
+    Result.DeltaLink := ReadDeltaLink(Response, DeltaLinkKey);
+
+    const IsLastPage = not Result.DeltaLink.IsEmpty;
+    if not IsLastPage then
+      Result.NextLink := ReadDeltaLink(Response, NextLinkKey);
+  finally
+    Response.Free;
+  end;
+end;
+
+function TMailClient.RequestDeltaPage(const FolderId: string; const Link: string): TJSONObject;
+begin
+  // Not trimmed: a link of spaces only is no Graph URL and GetAbsoluteUrl refuses it.
+  const StartsFullSync = Link.IsEmpty;
+  if not StartsFullSync then
+  begin
+    Result := FGraphClient.GetAbsoluteUrl(Link);
+    Exit;
+  end;
+
+  const FolderPath   = FolderEndpoint(FolderId);
+  const DeltaEndpoint = Format(DeltaEndpointFormat, [FolderPath]);
+  const SelectQuery   = Format(SelectQueryFormat, [MessageSelectFields]);
+
+  Result := FGraphClient.Get(DeltaEndpoint, SelectQuery);
+end;
+
+class procedure TMailClient.GuardDeltaResponse(const Response: TJSONObject);
+begin
+  if not TGraphJson.HasError(Response) then
+    Exit;
+
+  const ErrorMessage = TGraphJson.GetErrorMessage(Response);
+  const IsDeltaExpired = (ErrorMessage.Contains('HTTP 410') or
+                          ErrorMessage.Contains('resyncRequired') or
+                          ErrorMessage.Contains('syncStateNotFound'));
+  if IsDeltaExpired then
+    raise EDeltaLinkExpiredException.Create(ErrorMessage);
+
+  raise EGraphApiException.Create(ErrorMessage);
+end;
+
+class function TMailClient.ParseDeltaChanges(const Response: TJSONObject): TArray<TDeltaMessageChange>;
+begin
+  Result := nil;
+
+  const ValueArray = TGraphJson.GetArray(Response, 'value');
+  if not Assigned(ValueArray) then
+    Exit;
+
+  var ChangeCount := 0;
+  SetLength(Result, ValueArray.Count);
+  for var Index := 0 to ValueArray.Count - 1 do
+  begin
+    const ItemObj = TGraphJson.ArrayItem(ValueArray, Index);
+    if Assigned(ItemObj) then
+    begin
+      Result[ChangeCount] := ParseDeltaChange(ItemObj);
+      Inc(ChangeCount);
+    end;
+  end;
+
+  SetLength(Result, ChangeCount);
+end;
+
+class function TMailClient.ParseDeltaChange(const ItemObj: TJSONObject): TDeltaMessageChange;
+begin
+  Result := Default(TDeltaMessageChange);
+
+  const RemovedMarker = TGraphJson.GetObject(ItemObj, RemovedKey);
+  Result.IsRemoved := Assigned(RemovedMarker);
+
+  if Result.IsRemoved then
+    Result.Message.Id := TGraphJson.GetString(ItemObj, 'id')
+  else
+    Result.Message := ParseMessage(ItemObj);
+end;
+
+class function TMailClient.ReadDeltaLink(const Response: TJSONObject; const Key: string): string;
+begin
+  Result := '';
+
+  // GetValue takes the key as it is; a path lookup reads the dot in an @odata key as a separator.
+  const LinkValue = Response.GetValue(Key);
+  if Assigned(LinkValue) then
+    Result := LinkValue.Value;
+end;
+
+{ TMailClient.TDeltaChangeList }
+
+procedure TMailClient.TDeltaChangeList.Add(const PageChanges: TArray<TDeltaMessageChange>);
+begin
+  const RequiredLength = FCount + Length(PageChanges);
+  const NeedsToGrow = (RequiredLength > Length(FChanges));
+  if NeedsToGrow then
+  begin
+    const DoubledLength = 2 * Length(FChanges);
+    const GrownLength   = Max(RequiredLength, DoubledLength);
+    SetLength(FChanges, GrownLength);
+  end;
+
+  for var Change in PageChanges do
+  begin
+    FChanges[FCount] := Change;
+    Inc(FCount);
+  end;
+end;
+
+function TMailClient.TDeltaChangeList.ToArray: TArray<TDeltaMessageChange>;
+begin
+  Result := Copy(FChanges, 0, FCount);
 end;
 
 end.

@@ -4,7 +4,11 @@ interface
 
 uses
   System.SysUtils,
+  System.Classes,
   MSGraph.Graph.Mail.Types;
+
+const
+  DefaultMaxDeltaSyncPages = 10000;
 
 type
   IAttachmentUploader = interface
@@ -56,8 +60,21 @@ type
     function AddAttachmentAndGetId(const MessageId, FileName, ContentType: string;
       const ContentBytes: TBytes): string;
     function GetMessageMimeContent(const MessageId: string): TBytes;
-    function DeltaSyncMessages(const FolderId: string; const DeltaLink: string): TDeltaSyncResult;
-    function InitializeDeltaLink(const FolderId: string): string;
+
+    // Write the content to the end of Destination, outside the response size limit of the transport.
+    procedure DownloadMessageMimeContent(const MessageId: string; const Destination: TStream);
+    procedure DownloadAttachmentContent(const MessageId: string; const AttachmentId: string; const Destination: TStream);
+
+    // Read at most DefaultMaxDeltaSyncPages or MaxPages pages and raise EDeltaSyncLimitException
+    // when Graph has more pages than that. A MaxPages below 1 means DefaultMaxDeltaSyncPages.
+    function DeltaSyncMessages(const FolderId: string; const DeltaLink: string): TDeltaSyncResult; overload;
+    function DeltaSyncMessages(const FolderId: string; const DeltaLink: string; const MaxPages: Integer): TDeltaSyncResult; overload;
+    function InitializeDeltaLink(const FolderId: string): string; overload;
+    function InitializeDeltaLink(const FolderId: string; const MaxPages: Integer): string; overload;
+
+    // Reads one page. An empty Link starts a full sync, the NextLink of a page continues
+    // the sync and a DeltaLink asks for the changes since the sync that returned it.
+    function DeltaSyncMessagesPage(const FolderId: string; const Link: string): TDeltaSyncPage;
   end;
 
 implementation

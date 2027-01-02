@@ -11,6 +11,7 @@ type
   EAttachmentContentUnavailableException = class(EGraphApiException);
   EInvalidRecipientException = class(EGraphApiException);
   EDeltaLinkExpiredException = class(EGraphApiException);
+  EDeltaSyncLimitException = class(EGraphApiException);
 
 {$SCOPEDENUMS ON}
   TMailLastVerb = (ReplyToSender, ReplyToAll, Forwarded);
@@ -119,6 +120,17 @@ type
     DeltaLink: string;
   end;
 
+  // One page of a delta sync. NextLink is set while more pages follow; the last page
+  // carries the DeltaLink to start the following sync with.
+  TDeltaSyncPage = record
+  public
+    Changes: TArray<TDeltaMessageChange>;
+    NextLink: string;
+    DeltaLink: string;
+
+    function HasMore: Boolean;
+  end;
+
 implementation
 
 uses
@@ -190,6 +202,11 @@ constructor TMailHeader.Create(const HeaderName: string; const HeaderValue: stri
 begin
   Name := HeaderName;
   Value := HeaderValue;
+end;
+
+function TDeltaSyncPage.HasMore: Boolean;
+begin
+  Result := not NextLink.IsEmpty;
 end;
 
 end.

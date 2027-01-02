@@ -4,6 +4,7 @@ interface
 
 uses
   System.SysUtils,
+  System.Classes,
   System.JSON,
   MSGraph.OAuth2.Types,
   MSGraph.Graph.Http,
@@ -29,6 +30,7 @@ type
     const
       EndpointSites = '/sites';
       DriveItemsEndpointFormat = '%s/drive/items';
+      DriveItemContentEndpointFormat = '%s/content';
       SitePagesEndpointFormat = '%s/pages';
       SitePageContentEndpointFormat = '%s/microsoft.graph.sitePage';
       DownloadUrlKey = '@microsoft.graph.downloadUrl';
@@ -48,6 +50,7 @@ type
       const Top: Integer = 25; const OrderBy: string = ''): TArray<TDriveItem>;
     function GetDriveItemContent(const SiteId: string; const ItemId: string): TDriveItem;
     function DownloadDriveItemBytes(const SiteId: string; const Item: TDriveItem): TBytes;
+    procedure DownloadDriveItemToStream(const SiteId: string; const Item: TDriveItem; const Destination: TStream);
 
     function ListSitePages(const SiteId: string; const Top: Integer = 25): TArray<TSitePage>;
     function GetSitePageContent(const SiteId: string; const PageId: string): TSitePage;
@@ -340,6 +343,14 @@ function TSharePointClient.DownloadDriveItemBytes(const SiteId: string; const It
 begin
   var Endpoint := DriveItemEndpoint(SiteId, Item.Id) + '/content';
   Result := FGraphClient.GetRawBytes(Endpoint);
+end;
+
+procedure TSharePointClient.DownloadDriveItemToStream(const SiteId: string; const Item: TDriveItem; const Destination: TStream);
+begin
+  const ItemEndpoint    = DriveItemEndpoint(SiteId, Item.Id);
+  const ContentEndpoint = Format(DriveItemContentEndpointFormat, [ItemEndpoint]);
+
+  FGraphClient.GetRawToStream(ContentEndpoint, Destination);
 end;
 
 { TSharePointClient - Site Pages }

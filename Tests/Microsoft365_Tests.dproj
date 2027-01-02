@@ -94,9 +94,14 @@
         <DCCReference Include="MSGraph.Graph.Http.ErrorSummary.Tests.pas"/>
         <DCCReference Include="MSGraph.Graph.Http.Redirect.Tests.pas"/>
         <DCCReference Include="MSGraph.Graph.Http.Redirect.Follower.Tests.pas"/>
+        <DCCReference Include="MSGraph.Graph.Http.ResponseBuffer.Tests.pas"/>
+        <DCCReference Include="MSGraph.Graph.Http.Transport.LoopbackServer.pas"/>
+        <DCCReference Include="MSGraph.Graph.Http.Transport.Tests.pas"/>
+        <DCCReference Include="MSGraph.Graph.Http.Download.Tests.pas"/>
         <DCCReference Include="MSGraph.Graph.Path.Tests.pas"/>
         <DCCReference Include="MSGraph.Graph.Contacts.Tests.pas"/>
         <DCCReference Include="MSGraph.Graph.Mail.Tests.pas"/>
+        <DCCReference Include="MSGraph.Graph.Mail.Delta.Tests.pas"/>
         <DCCReference Include="MSGraph.Graph.Mail.Attachments.Tests.pas"/>
         <DCCReference Include="MSGraph.Graph.Calendar.Tests.pas"/>
         <DCCReference Include="MSGraph.Graph.Drive.Path.Tests.pas"/>
